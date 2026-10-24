@@ -1,0 +1,293 @@
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { once } from 'node:events';
+import { pool } from '../src/config/database.js';
+import { config } from '../src/config/env.js';
+import { createProductApp } from '../src/app.js';
+const enabled =
+  process.env.SMARTBILL_TEST_DATABASE === '1' && process.env.DB_NAME === 'smartbill_test';
+let server, base, cookie, invoiceId, version;
+const xml = `<HDon><DLHDon><TTChung><KHHDon>C26THT</KHHDon><SHDon>00002924</SHDon><NLap>2026-10-17</NLap><DVTTe>VND</DVTTe></TTChung><NDHDon><NBan><MST>6000518360</MST><Ten>Công ty mẫu A</Ten></NBan><NMua><MST>6001396732</MST><Ten>Công ty mẫu B</Ten></NMua><DSHHDVu><HHDVu><THHDVu>Phân bón</THHDVu><SLuong>10</SLuong><DGia>10000</DGia><ThTien>100000</ThTien><TSuat>5%</TSuat></HHDVu></DSHHDVu><TToan><TgTCThue>100000</TgTCThue><TgTThue>5000</TgTThue><TgTTTBSo>105000</TgTTTBSo></TToan></NDHDon></DLHDon></HDon>`;
+async function api(path, { method = 'GET', body, auth = true, origin } = {}) {
+  const headers = {};
+  if (auth && cookie) headers.Cookie = cookie;
+  if (origin) headers.Origin = origin;
+  if (body && !(body instanceof FormData)) headers['Content-Type'] = 'application/json';
+  const r = await fetch(base + '/api' + path, {
+    method,
+    headers,
+    body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined,
+  });
+  const text = await r.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    data = text;
+  }
+  return { r, data };
+}
+async function ready(id) {
+  for (let n = 0; n < 60; n++) {
+    const { data } = await api('/invoices/' + id);
+    if (['ready', 'failed'].includes(data.processing_state)) return data;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error('Không xử lý xong tài liệu trong kiểm thử.');
+}
+before(async () => {
+  if (!enabled) return;
+  await pool.query(await readFile(new URL('../db/001_initial.sql', import.meta.url), 'utf8'));
+  await pool.query('TRUNCATE users CASCADE');
+  server = createProductApp().listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  base = `http://127.0.0.1:${server.address().port}`;
+  config.origins.add(base);
+});
+after(async () => {
+  if (server)
+    await new Promise((r) => {
+      server.close(r);
+      server.closeAllConnections();
+    });
+  await pool.end();
+});
+test(
+  'MVC API + PostgreSQL thật: tài khoản, trích xuất XML, phiên bản, bằng chứng và xét duyệt',
+  { skip: !enabled },
+  async () => {
+    assert.equal((await api('/invoices', { auth: false })).r.status, 401);
+    assert.equal(
+      (await api('/auth/login', { method: 'POST', origin: 'https://untrusted.example', body: {} }))
+        .r.status,
+      403,
+    );
+    const account = {
+      name: 'Người kiểm tra',
+      email: `test-${randomUUID()}@smartbill.local`,
+      password: randomUUID(),
+    };
+    const setup = await api('/auth/setup', { method: 'POST', body: account });
+    assert.equal(setup.r.status, 200);
+    assert.equal(setup.data.user.role, 'operator');
+    assert.match(setup.r.headers.get('set-cookie'), /HttpOnly/);
+    cookie = setup.r.headers.get('set-cookie').split(';')[0];
+    assert.equal((await api('/auth/setup', { method: 'POST', body: account })).r.status, 409);
+    assert.equal(
+      (
+        await api('/auth/login', {
+          method: 'POST',
+          body: { ...account, password: 'incorrect-password' },
+        })
+      ).r.status,
+      401,
+    );
+    const upload = new FormData();
+    upload.append('file', new Blob([xml], { type: 'application/xml' }), 'sample.xml');
+    const created = await api('/invoices', { method: 'POST', body: upload });
+    assert.equal(created.r.status, 202);
+    invoiceId = created.data.id;
+    let i = await ready(invoiceId);
+    assert.equal(i.processing_state, 'ready', i.processing_error);
+    assert.equal(i.data.total, '105000');
+    assert.equal(i.validation_state, 'passed');
+    assert.equal(i.extraction.method, 'xml');
+    version = i.data_version;
+    assert.equal((await api('/documents/' + i.document_id, { auth: false })).r.status, 401);
+    assert.equal((await api('/documents/' + randomUUID())).r.status, 404);
+    assert.equal(
+      (await api('/invoices/' + invoiceId, { method: 'PUT', body: { data: i.data, version: 999 } }))
+        .r.status,
+      409,
+    );
+    i.data.sellerAddress = 'Địa chỉ mới';
+    const saved = await api('/invoices/' + invoiceId, {
+      method: 'PUT',
+      body: { data: i.data, version },
+    });
+    assert.equal(saved.r.status, 200);
+    version = saved.data.version;
+    assert.equal(version, 2);
+    const missingEvidence = new FormData();
+    for (const [k, v] of Object.entries({
+      version,
+      outcome: 'MATCH',
+      note: 'Đã đối chiếu dữ liệu hóa đơn',
+    }))
+      missingEvidence.append(k, v);
+    assert.equal(
+      (
+        await api(`/invoices/${invoiceId}/manual-verification`, {
+          method: 'POST',
+          body: missingEvidence,
+        })
+      ).r.status,
+      400,
+    );
+    const unavailable = new FormData();
+    for (const [k, v] of Object.entries({
+      version,
+      outcome: 'UNAVAILABLE',
+      note: 'Cổng chưa trả kết quả đối chiếu, lưu để xử lý sau',
+    }))
+      unavailable.append(k, v);
+    assert.equal(
+      (
+        await api(`/invoices/${invoiceId}/manual-verification`, {
+          method: 'POST',
+          body: unavailable,
+        })
+      ).r.status,
+      201,
+    );
+    assert.equal(
+      (
+        await api(`/invoices/${invoiceId}/review`, {
+          method: 'POST',
+          body: { version, action: 'submit' },
+        })
+      ).r.status,
+      200,
+    );
+    assert.equal(
+      (await api('/invoices/' + invoiceId, { method: 'PUT', body: { data: i.data, version } })).r
+        .status,
+      409,
+    );
+    const noReason = await api(`/invoices/${invoiceId}/review`, {
+      method: 'POST',
+      body: { version, action: 'accept' },
+    });
+    assert.equal(noReason.data.error.code, 'REASON_REQUIRED');
+    assert.equal(
+      (
+        await api(`/invoices/${invoiceId}/review`, {
+          method: 'POST',
+          body: {
+            version,
+            action: 'accept',
+            reason: 'Đã đọc bản gốc và chấp nhận hồ sơ nội bộ; chưa đối chiếu nguồn',
+          },
+        })
+      ).r.status,
+      200,
+    );
+    i = (await api('/invoices/' + invoiceId)).data;
+    assert.equal(i.review_state, 'accepted');
+    assert.equal(i.checks[0].outcome, 'UNAVAILABLE');
+    assert.ok(i.events.some((e) => e.action === 'review_accept' && e.details.selfReview));
+    assert.equal(
+      (
+        await api(`/invoices/${invoiceId}/review`, {
+          method: 'POST',
+          body: { version, action: 'reopen' },
+        })
+      ).r.status,
+      200,
+    );
+    const mismatch = new FormData();
+    for (const [k, v] of Object.entries({
+      version,
+      outcome: 'MISMATCH',
+      note: 'Thông tin số hóa đơn không khớp với nguồn đã kiểm tra',
+    }))
+      mismatch.append(k, v);
+    mismatch.append(
+      'evidence',
+      new Blob([Buffer.from('89504e470d0a1a0a00000000', 'hex')], { type: 'image/png' }),
+      'evidence.png',
+    );
+    assert.equal(
+      (await api(`/invoices/${invoiceId}/manual-verification`, { method: 'POST', body: mismatch }))
+        .r.status,
+      201,
+    );
+    await api(`/invoices/${invoiceId}/review`, {
+      method: 'POST',
+      body: { version, action: 'submit' },
+    });
+    const blocked = await api(`/invoices/${invoiceId}/review`, {
+      method: 'POST',
+      body: { version, action: 'accept', reason: 'Lý do chưa đủ để bỏ qua nguồn không khớp' },
+    });
+    assert.equal(blocked.data.error.code, 'SOURCE_MISMATCH');
+    await api(`/invoices/${invoiceId}/review`, {
+      method: 'POST',
+      body: { version, action: 'reopen' },
+    });
+    const badFile = new FormData();
+    badFile.append('file', new Blob(['not pdf']), 'fake.pdf');
+    assert.equal((await api('/invoices', { method: 'POST', body: badFile })).r.status, 400);
+    const duplicate = new FormData();
+    duplicate.append('file', new Blob([xml]), 'same-invoice.xml');
+    const dupe = await api('/invoices', { method: 'POST', body: duplicate });
+    const duplicateInvoice = await ready(dupe.data.id);
+    assert.equal(duplicateInvoice.processing_state, 'ready', duplicateInvoice.processing_error);
+    assert.ok(duplicateInvoice.findings.some((f) => f.code === 'DUPLICATE_INVOICE'));
+    assert.equal(
+      (
+        await api(`/invoices/${dupe.data.id}/review`, {
+          method: 'POST',
+          body: { version: 1, action: 'submit' },
+        })
+      ).data.error.code,
+      'VALIDATION_BLOCKED',
+    );
+    assert.equal((await api('/invoices?q=' + encodeURIComponent("' OR 1=1 --"))).r.status, 200);
+    assert.equal((await api('/dashboard')).data.total, 2);
+    assert.match((await api('/invoices/export.csv')).data, /MST người bán/);
+    const badConfirmation = await api('/auth/register', {
+      method: 'POST',
+      body: {
+        name: 'Tài khoản B',
+        email: 'new-account@smartbill.local',
+        password: randomUUID(),
+        confirmPassword: 'different-password',
+      },
+    });
+    assert.equal(badConfirmation.data.error.code, 'PASSWORD_CONFIRMATION_MISMATCH');
+    const duplicateEmail = await api('/auth/register', {
+      method: 'POST',
+      body: { ...account, confirmPassword: account.password },
+    });
+    assert.equal(duplicateEmail.r.status, 409);
+    assert.equal(duplicateEmail.data.error.code, 'EMAIL_IN_USE');
+    const accountB = {
+      name: 'Người vận hành B',
+      email: `second-${randomUUID()}@smartbill.local`,
+      password: randomUUID(),
+      role: 'admin',
+    };
+    const registered = await api('/auth/register', {
+      method: 'POST',
+      body: { ...accountB, confirmPassword: accountB.password },
+    });
+    assert.equal(registered.r.status, 201);
+    assert.equal(registered.data.user.role, 'operator');
+    assert.equal('password_hash' in registered.data.user, false);
+    cookie = registered.r.headers.get('set-cookie').split(';')[0];
+    assert.equal((await api('/dashboard')).data.total, 0);
+    assert.equal((await api('/invoices')).data.total, 0);
+    assert.equal((await api('/invoices/' + invoiceId)).r.status, 404);
+    assert.equal((await api('/documents/' + i.document_id)).r.status, 404);
+    assert.equal(
+      (await api('/invoices/' + invoiceId, { method: 'PUT', body: { version, data: i.data } })).r
+        .status,
+      404,
+    );
+    const ownUpload = new FormData();
+    ownUpload.append('file', new Blob([xml]), 'own-invoice.xml');
+    const ownCreated = await api('/invoices', { method: 'POST', body: ownUpload });
+    const ownInvoice = await ready(ownCreated.data.id);
+    assert.equal(ownInvoice.processing_state, 'ready');
+    assert.equal(
+      ownInvoice.findings.some((f) => f.code === 'DUPLICATE_INVOICE'),
+      false,
+    );
+    assert.equal((await api('/dashboard')).data.total, 1);
+    assert.equal((await api('/auth/logout', { method: 'POST' })).r.status, 200);
+    assert.equal((await api('/auth/me')).r.status, 401);
+  },
+);

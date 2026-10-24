@@ -1,0 +1,28 @@
+{
+  "name": "verification-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/index.js",
+    "start": "node src/index.js",
+    "test": "node --test",
+    "db:migrate": "node scripts/migrate.js",
+    "db:check": "node scripts/check-db.js",
+    "ocr:prepare": "node scripts/prepare-ocr.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "axios": "^1.12.2",
+    "tough-cookie": "^6.0.0",
+    "cheerio": "^1.1.2",
+    "http-cookie-agent": "^7.0.4",
+    "pg": "^8.16.0",
+    "dotenv": "^17.2.0",
+    "multer": "^2.0.2",
+    "decimal.js": "^10.6.0",
+    "pdfjs-dist": "^5.4.0",
+    "tesseract.js": "^6.0.1",
+    "@napi-rs/canvas": "^0.1.80",
+    "fast-xml-parser": "^5.3.0"
+  }
+}

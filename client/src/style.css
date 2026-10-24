@@ -1,0 +1,60 @@
+@import 'tailwindcss';
+@theme {
+  --font-sans: 'Inter', 'Segoe UI', sans-serif;
+  --font-mono: 'SFMono-Regular', Consolas, monospace;
+}
+@layer base {
+  body {
+    margin: 0;
+    color: #243535;
+    -webkit-font-smoothing: antialiased;
+  }
+  button,
+  a,
+  input,
+  select,
+  textarea {
+    -webkit-tap-highlight-color: transparent;
+  }
+  button:not(:disabled),
+  a,
+  select {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+  }
+  input:disabled,
+  textarea:disabled {
+    background: #f7f9f6;
+    color: #6b7280;
+  }
+  :focus-visible {
+    outline: 2px solid #27775b;
+    outline-offset: 3px;
+  }
+}
+@layer components {
+  .panel {
+    @apply rounded-2xl border border-slate-200/80 bg-white shadow-[0_2px_4px_#193a4c03];
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border px-4 py-2.5 text-xs font-medium transition duration-150 disabled:opacity-45;
+  }
+  .btn-primary {
+    @apply border-[#1b523d] bg-[#1b523d] text-white hover:bg-[#123d2c];
+  }
+  .btn-secondary {
+    @apply border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50;
+  }
+  .btn-danger {
+    @apply border-red-200 bg-red-50 text-red-700 hover:bg-red-100;
+  }
+  .input {
+    @apply w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/10 disabled:bg-slate-50;
+  }
+  .section-label {
+    @apply mb-4 border-b border-slate-100 pb-3 text-[10px] font-semibold uppercase tracking-[.12em] text-slate-400;
+  }
+}
