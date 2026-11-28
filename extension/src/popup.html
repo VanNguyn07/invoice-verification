@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SmartBill Connector</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="brand-header">
+      <div class="brand-lockup">
+        <img src="../icons/icon.svg" alt="" width="28" height="28" />
+        <div>
+          <h1>SmartBill Connector</h1>
+          <p>PoC ĐỌC KẾT QUẢ KIỂM TRA XML</p>
+        </div>
+      </div>
+      <button id="rescan-btn" type="button" class="btn-ghost" title="Quét lại tab hiện tại">
+        Quét lại
+      </button>
+    </header>
+
+    <main id="app" class="container">
+      <section id="empty-state" class="card empty-card">
+        <h2>Chưa phát hiện kết quả kiểm tra XML</h2>
+        <p>
+          Mở <strong>https://hoadondientu.gdt.gov.vn/</strong>, tải tệp <code>.xml</code> và nhập
+          CAPTCHA để kiểm tra hóa đơn. Kết quả sẽ tự động hiển thị tại đây ngay khi cổng thuế trả
+          về trên màn hình.
+        </p>
+      </section>
+
+      <section id="result-view" class="stack hidden">
+        <div class="status-banner">
+          <span class="status-pill">Đã ghi nhận kết quả</span>
+          <span id="captured-at" class="muted"></span>
+        </div>
+
+        <article class="card">
+          <div class="card-head">
+            <h2>1. Dữ liệu do Cổng thuế trả về</h2>
+            <span class="tag tag-portal">Cổng GDT</span>
+          </div>
+          <dl class="kv-list">
+            <div>
+              <dt>Thời điểm kiểm tra</dt>
+              <dd id="portal-timestamp">—</dd>
+            </div>
+            <div>
+              <dt>Tình trạng cấp mã</dt>
+              <dd id="portal-ttcm">—</dd>
+            </div>
+            <div>
+              <dt>Ngày lập / Ngày ký</dt>
+              <dd id="portal-dates">—</dd>
+            </div>
+            <div>
+              <dt>Người bán (MST / Trạng thái)</dt>
+              <dd id="portal-seller">—</dd>
+            </div>
+            <div>
+              <dt>Tên &amp; địa chỉ người bán</dt>
+              <dd id="portal-seller-meta">—</dd>
+            </div>
+            <div>
+              <dt>Người mua</dt>
+              <dd id="portal-buyer">—</dd>
+            </div>
+            <div>
+              <dt>Chữ ký số &amp; chứng thư</dt>
+              <dd id="portal-signatures">—</dd>
+            </div>
+          </dl>
+        </article>
+
+        <article class="card">
+          <div class="card-head">
+            <h2>2. Dữ liệu từ tệp XML đã tải lên</h2>
+            <span class="tag tag-xml">Từ XML · chưa xác nhận độc lập</span>
+          </div>
+          <dl class="kv-list">
+            <div>
+              <dt>MST người bán</dt>
+              <dd id="xml-seller-mst">—</dd>
+            </div>
+            <div>
+              <dt>Mẫu / Ký hiệu / Số</dt>
+              <dd id="xml-identity">—</dd>
+            </div>
+            <div>
+              <dt>Tổng tiền thanh toán</dt>
+              <dd id="xml-total">—</dd>
+            </div>
+          </dl>
+        </article>
+
+        <article class="card warn-card">
+          <h2>Lưu ý phạm vi &amp; độ tin cậy</h2>
+          <ul id="warnings-list"></ul>
+        </article>
+
+        <div class="actions">
+          <button id="export-btn" type="button" class="btn-primary">Xuất JSON</button>
+          <button id="copy-btn" type="button" class="btn-secondary">Sao chép JSON</button>
+          <button id="clear-btn" type="button" class="btn-ghost">Xóa tạm</button>
+        </div>
+        <p id="action-status" class="action-status" role="status"></p>
+      </section>
+    </main>
+
+    <script src="popup.js"></script>
+  </body>
+</html>
