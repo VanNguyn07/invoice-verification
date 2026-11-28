@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Command, ArrowRight, ScanLine, CheckCheck, FolderCheck } from 'lucide-react';
+import { ArrowRight, ScanLine, CheckCheck, FolderCheck } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { Alert, Button } from '../components/ui';
 import PasswordInput from '../components/PasswordInput';
+import { SmartBillBrand } from '../components/SmartBillLogo';
 export default function Login() {
   const navigate = useNavigate();
   const { login, setup, error: systemError, reload } = useAuth(),
@@ -37,10 +38,7 @@ export default function Login() {
   return (
     <div className="grid min-h-screen bg-[#f5f6f3] lg:grid-cols-2">
       <section className="relative hidden flex-col justify-between overflow-hidden bg-[#0b2525] p-14 text-white lg:flex">
-        <div className="flex items-center gap-3 text-2xl font-semibold">
-          <Command className="text-[#c9edb0]" />
-          SmartBill
-        </div>
+        <SmartBillBrand subtitle="ĐỐI CHIẾU HÓA ĐƠN" tone="dark" size={40} />
         <div className="relative z-10">
           <p className="mb-5 text-xs tracking-[.25em] text-[#c9edb0]">
             TỪ TÀI LIỆU ĐẾN DỮ LIỆU TIN CẬY
@@ -71,6 +69,9 @@ export default function Login() {
       </section>
       <section className="flex items-center justify-center px-6 py-12">
         <form onSubmit={submit} className="w-full max-w-sm">
+          <div className="mb-6 lg:hidden">
+            <SmartBillBrand subtitle="ĐỐI CHIẾU HÓA ĐƠN" tone="light" size={34} />
+          </div>
           <span className="mb-8 inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-[11px] font-medium text-emerald-800">
             KHÔNG GIAN RIÊNG · VAI TRÒ NGƯỜI VẬN HÀNH
           </span>
