@@ -32,6 +32,7 @@ import {
 import SourceChecks from '../components/SourceChecks';
 import HistoryList from '../components/HistoryList';
 import PdfViewer from '../components/PdfViewer';
+import XmlInvoicePreview from '../components/XmlInvoicePreview';
 const groups = [
   [
     'Thông tin hóa đơn',
@@ -96,6 +97,7 @@ export default function Workspace() {
   const { invoice: i, draft: d } = s;
   if (s.loading) return <Loading />;
   if (!i) return <Alert>{s.error || 'Không tìm thấy hồ sơ.'}</Alert>;
+  const isXml = i.mime_type === 'application/xml';
   const processing = ['queued', 'processing'].includes(i.processing_state),
     editable = i.processing_state === 'ready' && i.review_state === 'draft',
     errors = i.findings.filter((f) => f.severity === 'error').length;
@@ -215,7 +217,7 @@ export default function Workspace() {
         </div>
       )}
       <div className="grid items-start gap-6 2xl:grid-cols-[.9fr_1.1fr] xl:grid-cols-2">
-        <section className="panel overflow-hidden xl:sticky xl:top-5">
+        <section className="panel min-w-0 overflow-hidden xl:sticky xl:top-5">
           <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
             <span className="flex items-center gap-2 text-xs font-semibold">
               <FileText size={15} />
@@ -223,14 +225,20 @@ export default function Workspace() {
             </span>
             <a
               href={invoiceService.documentUrl(i.document_id)}
-              target="_blank"
+              target={isXml ? undefined : '_blank'}
               rel="noreferrer"
               className="inline-flex items-center gap-2 text-[11px] text-emerald-800"
             >
-              Mở riêng <ExternalLink size={12} />
+              {isXml ? (
+                'Tải XML gốc'
+              ) : (
+                <>
+                  Mở riêng <ExternalLink size={12} />
+                </>
+              )}
             </a>
           </div>
-          <div className="min-h-[600px] bg-[#e8ebe6]">
+          <div className={isXml ? 'bg-[#e8ebe6]' : 'min-h-[600px] bg-[#e8ebe6]'}>
             {i.mime_type === 'application/pdf' ? (
               <PdfViewer url={invoiceService.documentUrl(i.document_id)} />
             ) : i.mime_type.startsWith('image/') ? (
@@ -239,23 +247,13 @@ export default function Workspace() {
                 src={invoiceService.documentUrl(i.document_id)}
                 alt="Tài liệu hóa đơn gốc"
               />
-            ) : (
-              <div className="flex min-h-[600px] items-center justify-center p-10">
-                <div className="rounded-2xl bg-white p-8 text-center">
-                  <FileText className="mx-auto mb-4 text-emerald-800" size={32} />
-                  <h2 className="text-base font-semibold">Tài liệu XML hóa đơn</h2>
-                  <p className="mt-3 text-xs leading-6 text-slate-500">
-                    Dữ liệu cấu trúc được hiển thị bên cạnh. Chưa xác minh chữ ký số XML.
-                  </p>
-                  <a
-                    className="btn btn-secondary mt-5"
-                    href={invoiceService.documentUrl(i.document_id)}
-                  >
-                    Tải XML gốc
-                  </a>
-                </div>
-              </div>
-            )}
+            ) : isXml ? (
+              <XmlInvoicePreview
+                data={i.extraction?.extracted_data}
+                fields={i.extraction?.metadata?.xmlPreview}
+                processing={processing}
+              />
+            ) : null}
           </div>
         </section>
         <section className="panel min-w-0 overflow-hidden">

@@ -134,6 +134,7 @@ export function extractXML(text) {
     n = dl.NDHDon,
     p = n.TToan || {},
     data = empty();
+  const xmlText = (v, maxLength = 200) => (typeof v === 'string' ? v.slice(0, maxLength) : '');
   const xmlNum = (v) => (typeof v === 'string' && /^\d+(?:\.\d+)?$/.test(v) ? v : '');
   Object.assign(data, {
     sellerTaxCode: n.NBan?.MST || '',
@@ -168,6 +169,16 @@ export function extractXML(text) {
   return {
     data,
     metadata: {
+      xmlPreview: {
+        formNumber: xmlText(t.KHMSHDon, 32),
+        sellerPhone: xmlText(n.NBan?.SDThoai, 64),
+        sellerAccount: xmlText(n.NBan?.STKNHang, 64),
+        sellerBank: xmlText(n.NBan?.TNHang),
+        buyerContact: xmlText(n.NMua?.HVTNMHang),
+        buyerAccount: xmlText(n.NMua?.STKNHang, 64),
+        buyerBank: xmlText(n.NMua?.TNHang),
+        totalInWords: xmlText(p.TgTTTBChu, 1000),
+      },
       digitalSignatureVerified: false,
       notes: ['XML chỉ được đọc cấu trúc; chưa xác minh chữ ký số.'],
     },
