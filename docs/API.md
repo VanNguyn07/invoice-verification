@@ -27,7 +27,7 @@ Frontend dùng proxy Vite; không gửi cookie/token của cổng thuế sang tr
 | POST | /invoices/:id/manual-verification | Multipart: version, outcome, note, checkedAt, evidence |
 | GET | /documents/:id | Đọc tệp thuộc tài khoản hiện tại |
 | GET | /invoices/export.csv | Xuất danh sách CSV UTF-8, mở được trong Excel |
-| GET | /history | 200 sự kiện gần nhất |
+| GET | /history?page=&pageSize= | Danh sách hồ sơ được nhóm theo `invoice_id` (mỗi hồ sơ 1 dòng), sắp xếp theo hoạt động gần nhất |
 | GET | /settings | Phạm vi và quy tắc đang áp dụng |
 
 Lỗi trả `{error:{code,message,diagnostics?}}`. Các mã chính: UNAUTHENTICATED (401), INVALID_BILL (400), INVALID_EXCEL (400), VERSION_CONFLICT (409), VALIDATION_BLOCKED (409), SOURCE_MISMATCH (409), REASON_REQUIRED (400), DATABASE_UNAVAILABLE (503). Lỗi TLS/CAPTCHA/timeout giữ phân loại từ bộ kết nối nguồn MST.

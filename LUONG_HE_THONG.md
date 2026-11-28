@@ -312,7 +312,7 @@ Ví dụ: một hồ sơ có thể đồng thời ready, warnings, đối chiế
 - **Dashboard:** tổng hồ sơ, chờ xét duyệt, đã chấp nhận, hồ sơ có lỗi; tổng tiền của hồ sơ đã trích xuất và các hồ sơ mới nhất. Tổng tiền này vẫn có thể gồm hồ sơ chưa đối chiếu/chưa được chấp nhận.
 - **Danh sách:** tìm theo MST, tên người bán, số hóa đơn hoặc tên tài liệu; lọc trạng thái xét duyệt; phân trang 20 hồ sơ.
 - **CSV:** xuất tối đa 10.000 hồ sơ thuộc tài khoản, UTF-8 để mở bằng Excel; chưa xuất file XLSX chuyên biệt.
-- **Lịch sử:** hiển thị 200 hoạt động gần nhất của tài khoản; trong Workspace hiển thị tối đa 100 hoạt động của hồ sơ.
+- **Lịch sử:** trang Lịch sử hoạt động nhóm theo từng hồ sơ (`invoice_id`), mỗi hồ sơ chỉ hiển thị một dòng duy nhất với trạng thái hiện tại và thời điểm hoạt động gần nhất (sắp xếp mới nhất trước). Workspace giữ ba tab (`Dữ liệu`, `Đối chiếu bill`, `Cổng thuế`); lịch sử đối chiếu bill theo phiên bản vẫn nằm trong tab `Đối chiếu bill`. Bảng `audit_logs` vẫn tiếp tục ghi nhận đầy đủ mọi sự kiện phục vụ truy vết nội bộ.
 - **Cấu hình:** hiển thị thông tin người vận hành, định dạng, giới hạn và quy tắc. Hiện chưa có giao diện chỉnh sửa các tham số triển khai.
 
 ## 13. Lưu trữ và dấu vết thao tác

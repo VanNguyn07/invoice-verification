@@ -13,7 +13,6 @@ import {
   LoaderCircle,
   Eye,
   ShieldCheck,
-  History,
   TriangleAlert,
   Scale,
 } from 'lucide-react';
@@ -26,13 +25,10 @@ import {
   Field,
   Loading,
   Modal,
-  date,
   money,
-  PageHeading,
 } from '../components/ui';
 import SourceChecks from '../components/SourceChecks';
 import BillReconciliation, { BillReconciliationBanner } from '../components/BillReconciliation';
-import HistoryList from '../components/HistoryList';
 import PdfViewer from '../components/PdfViewer';
 import XmlInvoicePreview from '../components/XmlInvoicePreview';
 const groups = [
@@ -265,7 +261,6 @@ export default function Workspace() {
               ['data', 'Dữ liệu', Eye],
               ['bill', 'Đối chiếu bill', Scale],
               ['checks', 'Cổng thuế', ShieldCheck],
-              ['history', 'Lịch sử', History],
             ].map(([key, label, Icon]) => (
               <button
                 key={key}
@@ -439,8 +434,7 @@ export default function Workspace() {
               </div>
             )}
             {tab === 'bill' && <BillReconciliation state={s} />}
-            {tab === 'checks' && <SourceChecks state={s} />}{' '}
-            {tab === 'history' && <HistoryList items={i.events} />}
+            {tab === 'checks' && <SourceChecks state={s} />}
           </div>
         </section>
       </div>

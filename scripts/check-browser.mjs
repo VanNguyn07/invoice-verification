@@ -77,6 +77,10 @@ try {
     .fill('Địa chỉ đã được người dùng kiểm tra với bản gốc');
   await page.getByRole('button', { name: 'Lưu và kiểm tra' }).click();
   await expect(page.getByText(/Phiên bản 2/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Lịch sử', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Dữ liệu', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Đối chiếu bill', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Cổng thuế', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Cổng thuế', exact: true }).click();
   await page.getByRole('button', { name: 'Ghi nhận kết quả', exact: true }).click();
   const modal = page.getByRole('dialog');
@@ -102,7 +106,11 @@ try {
   await expect(page.getByText('1C26THH · 28', { exact: true })).toBeVisible();
   await page.screenshot({ path: dir + '/03-invoices.png', fullPage: true });
   await page.getByRole('link', { name: 'Lịch sử hoạt động', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Lịch sử xử lý theo hồ sơ' })).toBeVisible();
+  await expect(page.locator('tbody tr')).toHaveCount(1);
+  await expect(page.getByText('1C26THH · 28', { exact: true })).toBeVisible();
   await expect(page.getByText('Chấp nhận nội bộ', { exact: true }).first()).toBeVisible();
+  await expect(page.locator('tbody tr').first().locator('a[href^="/invoices/"]')).toHaveCount(1);
   await page.getByRole('link', { name: 'Cấu hình', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Tài khoản và cấu hình' })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });

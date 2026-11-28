@@ -56,5 +56,9 @@ export function useUpload() {
   return { upload, busy, error, setError };
 }
 export const useDashboard = () => useResource(() => invoiceService.dashboard(), []);
-export const useHistory = () => useResource(() => invoiceService.history(), []);
+export function useHistory() {
+  const [page, setPage] = useState(1);
+  const resource = useResource(() => invoiceService.history({ page }), [page]);
+  return { ...resource, page, setPage };
+}
 export const useSettings = () => useResource(() => invoiceService.settings(), []);
