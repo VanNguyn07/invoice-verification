@@ -1,0 +1,76 @@
+name: SmartBill CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-and-build:
+    name: Unit Tests & Client Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build React client
+        run: npm run build
+
+  integration-postgres:
+    name: Integration Tests (PostgreSQL 17)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: smartbill_test
+          POSTGRES_USER: smartbill_test
+          POSTGRES_PASSWORD: ci_test_password
+        ports:
+          - 55439:5432
+        options: >-
+          --health-cmd "pg_isready -U smartbill_test -d smartbill_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run PostgreSQL integration tests
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: 55439
+          DB_NAME: smartbill_test
+          DB_USER: smartbill_test
+          DB_PASSWORD: ci_test_password
+          SMARTBILL_TEST_DATABASE: '1'
+          STORAGE_DIR: /tmp/smartbill-ci-storage
+        run: node --test server/test/product.test.js
