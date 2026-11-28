@@ -352,6 +352,46 @@ test(
     assert.equal(afterBillEdit.billReconciliation.status, 'AMOUNT_MISMATCH');
     assert.equal(afterBillEdit.billReconciliation.history.length, 2);
 
+    // Lịch sử hoạt động nhóm theo từng hồ sơ invoice_id, sắp theo hoạt động mới nhất và phân trang sau khi nhóm
+    const histInitial = await api('/history');
+    assert.equal(histInitial.r.status, 200);
+    assert.equal(histInitial.data.total, 2);
+    assert.equal(histInitial.data.items.length, 2);
+    assert.equal(histInitial.data.items[0].invoice_id, createdWithBill.data.id);
+    assert.equal(histInitial.data.items[0].bill_reconciliation_status, 'AMOUNT_MISMATCH');
+    assert.ok(histInitial.data.items[0].latest_activity_at);
+    assert.equal(histInitial.data.items[1].invoice_id, ownInvoice.id);
+    assert.equal(histInitial.data.items[1].bill_reconciliation_status, null);
+
+    // Tạo hoạt động mới trên hồ sơ cũ hơn -> cập nhật thời điểm và đưa hồ sơ đó lên đầu, không thêm dòng trùng
+    const editedOld = await api('/invoices/' + ownInvoice.id, {
+      method: 'PUT',
+      body: {
+        version: ownInvoice.data_version,
+        data: { ...ownInvoice.data, sellerAddress: 'Cập nhật địa chỉ mới' },
+      },
+    });
+    assert.equal(editedOld.r.status, 200);
+    const histAfterUpdate = await api('/history');
+    assert.equal(histAfterUpdate.r.status, 200);
+    assert.equal(histAfterUpdate.data.total, 2);
+    assert.equal(histAfterUpdate.data.items.length, 2);
+    assert.equal(histAfterUpdate.data.items[0].invoice_id, ownInvoice.id);
+    assert.equal(histAfterUpdate.data.items[1].invoice_id, createdWithBill.data.id);
+
+    // Kiểm tra phân trang sau khi nhóm theo invoice_id
+    const histPage1 = await api('/history?page=1&pageSize=1');
+    const histPage2 = await api('/history?page=2&pageSize=1');
+    assert.equal(histPage1.data.total, 2);
+    assert.equal(histPage1.data.items.length, 1);
+    assert.equal(histPage1.data.items[0].invoice_id, ownInvoice.id);
+    assert.equal(histPage2.data.items.length, 1);
+    assert.equal(histPage2.data.items[0].invoice_id, createdWithBill.data.id);
+
+    // Dữ liệu audit_logs nội bộ vẫn được giữ đầy đủ
+    const ownDetail = (await api('/invoices/' + ownInvoice.id)).data;
+    assert.ok(ownDetail.events.some((e) => e.action === 'invoice_updated'));
+
     assert.equal((await api('/auth/logout', { method: 'POST' })).r.status, 200);
     assert.equal((await api('/auth/me')).r.status, 401);
   },

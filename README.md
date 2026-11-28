@@ -46,7 +46,7 @@ Không commit `.env`. Nếu chưa có role/database, xem `server/db/000_create_d
 4. Tab **Đối chiếu**: lấy CAPTCHA cho MST, tự đọc và nhập; hệ thống dùng kết nối backend đã tích hợp. Không tự giải CAPTCHA hoặc tự lặp request khi bị từ chối.
 5. Với hóa đơn: mở cổng thuế, tự tra rồi ghi nhận khớp/không khớp/chưa đối chiếu được. Kết quả khớp hoặc không khớp cần ảnh/PDF bằng chứng. Kết quả được ghi rõ là **thủ công**.
 6. Sửa hết lỗi bắt buộc rồi **Gửi xét duyệt**. Người vận hành được tự quyết định nội bộ; khi còn cảnh báo/chưa đối chiếu cần lý do ít nhất 10 ký tự. Thông tin nguồn không khớp phải được làm rõ trước khi chấp nhận.
-7. Xem **Lịch sử**, tra cứu danh sách hoặc xuất CSV để mở bằng Excel.
+7. Xem **Lịch sử hoạt động** (mỗi hồ sơ một dòng theo hoạt động gần nhất), tra cứu danh sách hoặc xuất CSV để mở bằng Excel.
 
 Chỉnh sửa tăng phiên bản dữ liệu. Kết quả đối chiếu của phiên bản cũ chỉ còn giá trị lịch sử; cần đối chiếu lại. Muốn sửa hồ sơ đã gửi/hoàn tất, dùng **Mở lại bản nháp**.
 

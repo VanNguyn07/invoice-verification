@@ -3,7 +3,10 @@ export const invoiceService = {
   list: (query = {}) => request('/invoices?' + new URLSearchParams(query)),
   detail: (id) => request('/invoices/' + id),
   dashboard: () => request('/dashboard'),
-  history: () => request('/history'),
+  history: (query = {}) => {
+    const qs = new URLSearchParams(query).toString();
+    return request('/history' + (qs ? '?' + qs : ''));
+  },
   settings: () => request('/settings'),
   upload: (file, bill = null) => {
     const body = new FormData();

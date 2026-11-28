@@ -121,6 +121,24 @@ export async function detail(id, owner) {
     billReconciliation,
   };
 }
+async function attachBillReconciliationStatus(rows) {
+  if (!rows.length) return rows;
+  const { billsByInvoice, latestByInvoice } = await billModel.latestReconciliationsForInvoices(
+    pool,
+    rows.map((r) => r.id),
+  );
+  for (const r of rows) {
+    const bill = billsByInvoice.get(r.id) || null;
+    const latest = latestByInvoice.get(r.id) || null;
+    const state = computeReconciliationState({
+      invoice: r,
+      bill,
+      history: latest ? [latest] : [],
+    });
+    r.bill_reconciliation_status = state ? state.status : null;
+  }
+  return rows;
+}
 export async function list(owner, { q = '', status = '', page = 1 } = {}) {
   const values = [owner],
     where = ['i.owner_id=$1'];
@@ -149,22 +167,7 @@ export async function list(owner, { q = '', status = '', page = 1 } = {}) {
       values,
     )
   ).rows;
-  if (rows.length) {
-    const { billsByInvoice, latestByInvoice } = await billModel.latestReconciliationsForInvoices(
-      pool,
-      rows.map((r) => r.id),
-    );
-    for (const r of rows) {
-      const bill = billsByInvoice.get(r.id) || null;
-      const latest = latestByInvoice.get(r.id) || null;
-      const state = computeReconciliationState({
-        invoice: r,
-        bill,
-        history: latest ? [latest] : [],
-      });
-      r.bill_reconciliation_status = state ? state.status : null;
-    }
-  }
+  await attachBillReconciliationStatus(rows);
   return { items: rows, total: Number(count), page: n, pageSize: 20 };
 }
 export async function dashboard(owner) {
@@ -219,11 +222,40 @@ export async function insertCheck(
   );
   await audit(c, user, id, 'verification_recorded', { kind, method, outcome, version });
 }
-export async function history(owner) {
-  return (
-    await pool.query(
-      'SELECT a.*,u.name AS actor,i.invoice_number,i.invoice_symbol FROM audit_logs a JOIN users u ON u.id=a.user_id LEFT JOIN invoices i ON i.id=a.invoice_id WHERE a.user_id=$1 ORDER BY a.created_at DESC LIMIT 200',
+export async function history(owner, { page = 1, pageSize = 20 } = {}) {
+  const n = Math.max(1, Math.min(100000, Number.parseInt(page) || 1));
+  const size = Math.max(1, Math.min(100, Number.parseInt(pageSize) || 20));
+  const [countRes, rowsRes] = await Promise.all([
+    pool.query(
+      `SELECT count(DISTINCT a.invoice_id)::int AS total
+       FROM audit_logs a
+       JOIN invoices i ON i.id=a.invoice_id
+       WHERE a.user_id=$1 AND i.owner_id=$1 AND a.invoice_id IS NOT NULL`,
       [owner],
-    )
-  ).rows;
+    ),
+    pool.query(
+      `WITH latest_activity AS (
+         SELECT a.invoice_id, MAX(a.created_at) AS latest_activity_at
+         FROM audit_logs a
+         JOIN invoices i ON i.id=a.invoice_id
+         WHERE a.user_id=$1 AND i.owner_id=$1 AND a.invoice_id IS NOT NULL
+         GROUP BY a.invoice_id
+       )
+       SELECT i.*, i.id AS invoice_id, d.original_name, la.latest_activity_at
+       FROM latest_activity la
+       JOIN invoices i ON i.id=la.invoice_id
+       JOIN documents d ON d.id=i.document_id
+       ORDER BY la.latest_activity_at DESC, i.created_at DESC, i.id DESC
+       LIMIT $2 OFFSET $3`,
+      [owner, size, (n - 1) * size],
+    ),
+  ]);
+  const rows = rowsRes.rows;
+  await attachBillReconciliationStatus(rows);
+  return {
+    items: rows,
+    total: countRes.rows[0]?.total || 0,
+    page: n,
+    pageSize: size,
+  };
 }

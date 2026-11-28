@@ -10,7 +10,7 @@ export async function dashboard(req, res) {
   res.json(await model.dashboard(req.user.id));
 }
 export async function history(req, res) {
-  res.json({ items: await model.history(req.user.id) });
+  res.json(await model.history(req.user.id, req.query));
 }
 export async function detail(req, res) {
   const result = await model.detail(req.params.id, req.user.id);
