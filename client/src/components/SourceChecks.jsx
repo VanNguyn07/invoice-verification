@@ -44,6 +44,10 @@ export default function SourceChecks({ state }) {
   }
   return (
     <div className="space-y-6">
+      <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 text-xs leading-6 text-slate-600">
+        Xác minh qua <strong>cổng thuế</strong> (MST người nộp thuế và hóa đơn GTGT trên cổng GDT)
+        tách biệt hoàn toàn với kết quả <strong>đối chiếu bill mua hàng</strong>.
+      </div>
       {dirty && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs leading-6 text-amber-900">
           Lưu dữ liệu trước khi đối chiếu để kết quả gắn đúng phiên bản hồ sơ.

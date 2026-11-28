@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   History,
   TriangleAlert,
+  Scale,
 } from 'lucide-react';
 import { useInvoice } from '../hooks/useInvoice';
 import { invoiceService } from '../services/invoice.service';
@@ -30,6 +31,7 @@ import {
   PageHeading,
 } from '../components/ui';
 import SourceChecks from '../components/SourceChecks';
+import BillReconciliation, { BillReconciliationBanner } from '../components/BillReconciliation';
 import HistoryList from '../components/HistoryList';
 import PdfViewer from '../components/PdfViewer';
 import XmlInvoicePreview from '../components/XmlInvoicePreview';
@@ -191,6 +193,7 @@ export default function Workspace() {
         <Alert>{s.actionError || s.error}</Alert>
         <Alert success>{s.message}</Alert>
       </div>
+      <BillReconciliationBanner state={s} onOpenTab={() => setTab('bill')} />
       {processing && (
         <div className="panel mb-6 flex items-center gap-4 p-6">
           <LoaderCircle size={24} className="animate-spin text-emerald-700" />
@@ -260,7 +263,8 @@ export default function Workspace() {
           <div className="flex overflow-x-auto border-b border-slate-200 px-4">
             {[
               ['data', 'Dữ liệu', Eye],
-              ['checks', 'Đối chiếu', ShieldCheck],
+              ['bill', 'Đối chiếu bill', Scale],
+              ['checks', 'Cổng thuế', ShieldCheck],
               ['history', 'Lịch sử', History],
             ].map(([key, label, Icon]) => (
               <button
@@ -434,6 +438,7 @@ export default function Workspace() {
                 )}
               </div>
             )}
+            {tab === 'bill' && <BillReconciliation state={s} />}
             {tab === 'checks' && <SourceChecks state={s} />}{' '}
             {tab === 'history' && <HistoryList items={i.events} />}
           </div>

@@ -35,23 +35,25 @@ export function useUpload() {
   const navigate = useNavigate(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
-  async function upload(file) {
+  async function upload(file, bill = null) {
     if (!file) {
       setError('Chọn một tài liệu trước khi tiếp tục.');
-      return;
+      return null;
     }
     setBusy(true);
     setError('');
     try {
-      const result = await invoiceService.upload(file);
+      const result = await invoiceService.upload(file, bill);
       navigate('/invoices/' + result.id);
+      return result;
     } catch (e) {
       setError(e.message);
+      return { error: e };
     } finally {
       setBusy(false);
     }
   }
-  return { upload, busy, error };
+  return { upload, busy, error, setError };
 }
 export const useDashboard = () => useResource(() => invoiceService.dashboard(), []);
 export const useHistory = () => useResource(() => invoiceService.history(), []);

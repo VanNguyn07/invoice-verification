@@ -33,7 +33,15 @@ Chuẩn hóa số dựa vào dấu phân cách Việt Nam. Nội bộ dùng chu�
 
 ## Lưu trữ
 
-PostgreSQL lưu users, auth_sessions, documents (metadata), invoices, invoice_items, extraction_runs, validation_findings, verification_checks, review_events, audit_logs. Tệp nằm trong storage/files; không phục vụ bằng static URL công khai. Chỉ route đã xác thực được đọc. CAPTCHA và cookie/key nguồn chỉ ở bộ nhớ của phiên MST, không lưu DB.
+PostgreSQL lưu users, auth_sessions, documents (metadata), invoices, invoice_items, extraction_runs, validation_findings, verification_checks, purchase_bills, purchase_bill_items, bill_reconciliations, review_events, audit_logs. Tệp nằm trong storage/files; không phục vụ bằng static URL công khai. Chỉ route đã xác thực được đọc. CAPTCHA và cookie/key nguồn chỉ ở bộ nhớ của phiên MST, không lưu DB.
+
+## Đối chiếu bill mua hàng và hóa đơn GTGT
+
+- Phạm vi: 1 bill mua hàng : 1 hóa đơn GTGT, thanh toán toàn bộ, đơn vị VND, không chiết khấu hoặc phụ phí toàn đơn.
+- Thành tiền từng dòng của bill được tính bằng `Decimal.js` (`số lượng × đơn giá đã gồm thuế`, làm tròn 2 chữ số thập phân) và tổng thanh toán là tổng thành tiền các dòng.
+- Import Excel (`.xlsx`) xử lý hoàn toàn nội bộ bằng `node:zlib` và `fast-xml-parser` (từ chối DTD/ENTITY), giữ nguyên các trường đã nhận diện được khi thiếu/sai dữ liệu và cảnh báo nếu thành tiền trong Excel khác kết quả tính toán.
+- Tái sử dụng nguyên quy trình trích xuất hóa đơn hiện tại (`extract.service.js`), sau đó đối chiếu ngầm trên ba trường `sellerName`, `sellerTaxCode`, `total` theo thứ tự: ưu tiên MST bên bán → đối chiếu tên bên bán khi không đủ MST → đối chiếu tổng tiền khi xác định được bên bán khớp. Không đối chiếu chi tiết từng mặt hàng.
+- Kết quả đối chiếu bill lưu trong `bill_reconciliations` theo `bill_version` và `invoice_version`, tách biệt hoàn toàn với `verification_checks` (xác minh qua cổng thuế). Khi bill hoặc dữ liệu tham chiếu hóa đơn thay đổi, hệ thống đánh dấu `NEEDS_RECONCILIATION` để người dùng đối chiếu lại mà vẫn giữ lịch sử.
 
 ## Giới hạn vận hành
 

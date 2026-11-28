@@ -43,16 +43,26 @@ try {
   await expect(page.getByRole('heading', { name: /Chào/ })).toBeVisible();
   await page.screenshot({ path: dir + '/01-dashboard.png', fullPage: true });
   await page.getByRole('link', { name: 'Tiếp nhận tài liệu', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Bắt đầu từ hóa đơn của bạn' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Hoàn thiện bill mua hàng và tải hóa đơn GTGT' })).toBeVisible();
+  // Kiểm tra chặn tải PDF khi bill chưa hợp lệ
   await page
-    .locator('input[type=file]')
+    .locator('input[aria-label="Tải lên tài liệu hóa đơn"]')
     .setInputFiles('/home/vannguyen/Downloads/6001621201-C26THH28.pdf');
-  await page.getByRole('button', { name: 'Tạo hồ sơ', exact: true }).click();
+  await expect(page.getByText('Bill mua hàng chưa hợp lệ', { exact: false })).toBeVisible();
+  // Nhập bill hợp lệ khớp với PDF mẫu rồi tải PDF -> tự động tạo hồ sơ và đối chiếu
+  await page.getByPlaceholder('10 hoặc 13 chữ số, ví dụ 6001621201').fill('6001621201');
+  await page.getByLabel('Bill dòng 1 tên hàng hóa').fill('Cà phê nhân xô');
+  await page.getByLabel('Bill dòng 1 số lượng').fill('43357');
+  await page.getByLabel('Bill dòng 1 đơn giá').fill('98000');
+  await page
+    .locator('input[aria-label="Tải lên tài liệu hóa đơn"]')
+    .setInputFiles('/home/vannguyen/Downloads/6001621201-C26THH28.pdf');
   await page.waitForURL(/\/invoices\/[a-f0-9-]+/);
   await expect(page.getByLabel('Mã số thuế', { exact: true }).first()).toHaveValue('6001621201', {
     timeout: 20000,
   });
   await expect(page.getByLabel('Tổng thanh toán', { exact: true })).toHaveValue('4248986000');
+  await expect(page.getByText('Khớp số tiền', { exact: true }).first()).toBeVisible({ timeout: 20000 });
   await expect(page.getByRole('button', { name: 'Gửi xét duyệt', exact: true })).toBeEnabled();
   await expect(page.getByText('Đang hiển thị tài liệu…')).not.toBeVisible();
   const canvasSize = await page
@@ -67,7 +77,7 @@ try {
     .fill('Địa chỉ đã được người dùng kiểm tra với bản gốc');
   await page.getByRole('button', { name: 'Lưu và kiểm tra' }).click();
   await expect(page.getByText(/Phiên bản 2/)).toBeVisible();
-  await page.getByRole('button', { name: 'Đối chiếu', exact: true }).click();
+  await page.getByRole('button', { name: 'Cổng thuế', exact: true }).click();
   await page.getByRole('button', { name: 'Ghi nhận kết quả', exact: true }).click();
   const modal = page.getByRole('dialog');
   await modal.locator('select').selectOption('UNAVAILABLE');
