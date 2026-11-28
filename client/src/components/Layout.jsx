@@ -7,12 +7,11 @@ import {
   Settings,
   LogOut,
   ArrowUpRight,
-  Command,
   Menu,
-  X,
 } from 'lucide-react';
 import { useState } from 'react';
 import { useAuth } from '../hooks/useAuth';
+import { SmartBillBrand } from './SmartBillLogo';
 const nav = [
   ['/', 'Tổng quan', LayoutDashboard],
   ['/invoices', 'Hồ sơ hóa đơn', Files],
@@ -36,13 +35,12 @@ export default function Layout() {
       <aside
         className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-[#0b2525] text-white transition-transform lg:translate-x-0 ${open ? 'translate-x-0' : '-translate-x-full'}`}
       >
-        <Link to="/" className="flex items-center gap-3 px-7 py-8">
-          <span className="grid size-9 place-items-center rounded-xl bg-[#c9edb0] text-[#143a29]">
-            <Command size={22} />
-          </span>
-          <span className="text-xl font-semibold tracking-tight">
-            SmartBill
-          </span>
+        <Link
+          to="/"
+          onClick={() => setOpen(false)}
+          className="block border-b border-white/10 px-6 py-6 transition-opacity hover:opacity-95"
+        >
+          <SmartBillBrand subtitle="ĐỐI CHIẾU HÓA ĐƠN" tone="dark" size={36} />
         </Link>
         <div className="px-7 pb-3 pt-4 text-[10px] font-semibold tracking-[.18em] text-white/35">
           QUẢN LÝ HÓA ĐƠN
