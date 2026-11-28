@@ -248,7 +248,11 @@ export default function Workspace() {
                 alt="Tài liệu hóa đơn gốc"
               />
             ) : isXml ? (
-              <XmlInvoicePreview data={i.extraction?.extracted_data} processing={processing} />
+              <XmlInvoicePreview
+                data={i.extraction?.extracted_data}
+                fields={i.extraction?.metadata?.xmlPreview}
+                processing={processing}
+              />
             ) : null}
           </div>
         </section>
