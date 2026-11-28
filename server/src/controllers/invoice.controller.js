@@ -18,7 +18,7 @@ export async function detail(req, res) {
   res.json(result);
 }
 export async function upload(req, res) {
-  res.status(202).json(await service.upload(req.user.id, req.file));
+  res.status(202).json(await service.upload(req.user.id, req.file, req.body?.bill));
 }
 export async function save(req, res) {
   res.json(await service.save(req.params.id, req.user.id, req.body));

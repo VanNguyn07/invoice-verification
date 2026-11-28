@@ -8,9 +8,9 @@ SmartBill tiếp nhận hóa đơn GTGT dưới dạng PDF, ảnh hoặc XML; tr
 
 Luồng tổng quát:
 
-**Đăng ký/đăng nhập → tải tài liệu → trích xuất → xem và sửa dữ liệu → kiểm tra lại → đối chiếu nguồn → xét duyệt nội bộ → lưu và tra cứu hồ sơ.**
+**Đăng ký/đăng nhập → hoàn thiện bill mua hàng (thủ công hoặc Excel .xlsx) → tải tài liệu → trích xuất → tự động đối chiếu bill & hóa đơn → xem và sửa dữ liệu → kiểm tra lại → đối chiếu cổng thuế → xét duyệt nội bộ → lưu và tra cứu hồ sơ.**
 
-Đối chiếu nguồn có hai cách riêng:
+Đối chiếu nguồn cổng thuế tách biệt hoàn toàn với đối chiếu bill mua hàng và có hai cách riêng:
 
 - **Thông tin người nộp thuế (MST):** backend gọi nguồn thuế, người dùng tự đọc và nhập CAPTCHA.
 - **Hóa đơn GTGT:** người dùng tra trực tiếp trên cổng hóa đơn, sau đó ghi nhận kết quả thủ công và bằng chứng vào SmartBill.

@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { ArrowUpRight, FileText, LoaderCircle } from 'lucide-react';
 import { Badge, money, reviewLabels } from './ui';
+import { reconciliationMeta } from '../utils/bill';
 export default function InvoiceTable({ items }) {
   return (
     <div className="overflow-x-auto">
@@ -57,6 +58,14 @@ export default function InvoiceTable({ items }) {
                 ) : (
                   <div className="space-y-1">
                     <Badge state={i.review_state} />
+                    {i.bill_reconciliation_status && (
+                      <div>
+                        <Badge state={i.bill_reconciliation_status}>
+                          {reconciliationMeta[i.bill_reconciliation_status]?.label ||
+                            i.bill_reconciliation_status}
+                        </Badge>
+                      </div>
+                    )}
                     {i.validation_state === 'errors' && (
                       <p className="text-[10px] text-red-600">Cần sửa dữ liệu</p>
                     )}

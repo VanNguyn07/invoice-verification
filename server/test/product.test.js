@@ -39,7 +39,9 @@ async function ready(id) {
 }
 before(async () => {
   if (!enabled) return;
-  await pool.query(await readFile(new URL('../db/001_initial.sql', import.meta.url), 'utf8'));
+  for (const name of ['001_initial.sql', '002_purchase_bills_reconciliation.sql']) {
+    await pool.query(await readFile(new URL(`../db/${name}`, import.meta.url), 'utf8'));
+  }
   await pool.query('TRUNCATE users CASCADE');
   server = createProductApp().listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -287,6 +289,69 @@ test(
       false,
     );
     assert.equal((await api('/dashboard')).data.total, 1);
+
+    // Luồng bill mua hàng + tự động đối chiếu + cập nhật bill + đối chiếu lại + giữ lịch sử
+    const invalidBillUpload = new FormData();
+    invalidBillUpload.append('file', new Blob([xml], { type: 'application/xml' }), 'blocked.xml');
+    invalidBillUpload.append(
+      'bill',
+      JSON.stringify({
+        sellerName: '',
+        sellerTaxCode: '',
+        items: [{ description: 'Hàng hóa', quantity: '10', unitPrice: '10000' }],
+      }),
+    );
+    const rejectedUpload = await api('/invoices', { method: 'POST', body: invalidBillUpload });
+    assert.equal(rejectedUpload.r.status, 400);
+    assert.equal(rejectedUpload.data.error.code, 'INVALID_BILL');
+    assert.equal((await api('/invoices')).data.total, 1);
+
+    const validBillUpload = new FormData();
+    validBillUpload.append('file', new Blob([xml], { type: 'application/xml' }), 'with-bill.xml');
+    validBillUpload.append(
+      'bill',
+      JSON.stringify({
+        sellerName: 'Công ty mẫu A',
+        sellerTaxCode: '6000518360',
+        items: [{ description: 'Phân bón', quantity: '10', unitPrice: '10500' }],
+      }),
+    );
+    const createdWithBill = await api('/invoices', { method: 'POST', body: validBillUpload });
+    assert.equal(createdWithBill.r.status, 202);
+    const reconciledInv = await ready(createdWithBill.data.id);
+    assert.equal(reconciledInv.purchaseBill.totalAmount, '105000');
+    assert.equal(reconciledInv.billReconciliation.status, 'MATCHED');
+    assert.equal(reconciledInv.billReconciliation.history.length, 1);
+
+    // Sửa bill làm lệch tổng tiền -> trạng thái NEEDS_RECONCILIATION -> đối chiếu lại -> AMOUNT_MISMATCH + giữ lịch sử 2 lượt
+    const updatedBill = await api(`/invoices/${createdWithBill.data.id}/bill`, {
+      method: 'PUT',
+      body: {
+        version: 1,
+        bill: {
+          sellerName: 'Công ty mẫu A',
+          sellerTaxCode: '6000518360',
+          items: [{ description: 'Phân bón', quantity: '10', unitPrice: '10000' }],
+        },
+      },
+    });
+    assert.equal(updatedBill.r.status, 200);
+    assert.equal(updatedBill.data.version, 2);
+    let afterBillEdit = (await api('/invoices/' + createdWithBill.data.id)).data;
+    assert.equal(afterBillEdit.billReconciliation.status, 'NEEDS_RECONCILIATION');
+
+    const rerunRes = await api(`/invoices/${createdWithBill.data.id}/bill-reconciliation/rerun`, {
+      method: 'POST',
+      body: { billVersion: 2, invoiceVersion: afterBillEdit.data_version },
+    });
+    assert.equal(rerunRes.r.status, 201);
+    assert.equal(rerunRes.data.status, 'AMOUNT_MISMATCH');
+    assert.equal(rerunRes.data.difference_direction, 'invoice_higher');
+    assert.equal(rerunRes.data.difference_amount, '5000');
+    afterBillEdit = (await api('/invoices/' + createdWithBill.data.id)).data;
+    assert.equal(afterBillEdit.billReconciliation.status, 'AMOUNT_MISMATCH');
+    assert.equal(afterBillEdit.billReconciliation.history.length, 2);
+
     assert.equal((await api('/auth/logout', { method: 'POST' })).r.status, 200);
     assert.equal((await api('/auth/me')).r.status, 401);
   },

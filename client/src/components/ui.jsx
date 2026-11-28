@@ -27,6 +27,13 @@ export function Badge({ state, children }) {
     FOUND: 'bg-emerald-50 text-emerald-800',
     MATCH: 'bg-emerald-50 text-emerald-800',
     MISMATCH: 'bg-red-50 text-red-700',
+    MATCHED: 'bg-emerald-50 text-emerald-800',
+    AMOUNT_MISMATCH: 'bg-red-50 text-red-700',
+    SELLER_TAX_CODE_MISMATCH: 'bg-red-50 text-red-700',
+    SELLER_UNIDENTIFIED: 'bg-amber-50 text-amber-800',
+    INSUFFICIENT_PDF_DATA: 'bg-slate-100 text-slate-700',
+    NEEDS_RECONCILIATION: 'bg-amber-50 text-amber-800',
+    PENDING: 'bg-slate-100 text-slate-600',
   };
   return (
     <span

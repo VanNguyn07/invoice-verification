@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { pool, transaction } from '../config/database.js';
 import * as model from '../models/invoice.model.js';
+import * as billModel from '../models/bill.model.js';
 import { storeFile, discardFile, filePath } from './storage.service.js';
 import { extractDocument } from './extract.service.js';
 import {
@@ -9,6 +10,7 @@ import {
   reviewPolicy,
   querySnapshot,
 } from './invoice-data.service.js';
+import { validateAndNormalizeBill, reconcileBillWithInvoice } from './bill.service.js';
 import { fail, AppError } from '../lib/errors.js';
 const queue = [];
 let running = false;
@@ -21,12 +23,40 @@ export async function owned(c, id, user, lock = false) {
   if (!invoice) fail('Không tìm thấy hồ sơ.', 'NOT_FOUND', 404);
   return invoice;
 }
-export async function upload(user, file) {
+export async function upload(user, file, rawBill = null) {
+  let normalizedBill = null;
+  if (rawBill != null && rawBill !== '') {
+    let parsedBill = rawBill;
+    if (typeof rawBill === 'string') {
+      try {
+        parsedBill = JSON.parse(rawBill);
+      } catch {
+        fail('Dữ liệu bill mua hàng không hợp lệ.', 'INVALID_BILL', 400);
+      }
+    }
+    normalizedBill = validateAndNormalizeBill(parsedBill, { strict: true }).bill;
+  }
   const doc = await storeFile(file);
   try {
-    const id = await transaction(async (c) =>
-      model.createInvoice(c, user, await model.insertDocument(c, doc, user, 'invoice')),
-    );
+    const id = await transaction(async (c) => {
+      const invoiceId = await model.createInvoice(
+        c,
+        user,
+        await model.insertDocument(c, doc, user, 'invoice'),
+      );
+      if (normalizedBill) {
+        await billModel.upsertBill(c, {
+          ownerId: user,
+          invoiceId,
+          bill: normalizedBill,
+        });
+        await model.audit(c, user, invoiceId, 'bill_created', {
+          source: normalizedBill.source,
+          totalAmount: normalizedBill.totalAmount,
+        });
+      }
+      return invoiceId;
+    });
     enqueue(id);
     return { id };
   } catch (e) {
@@ -91,6 +121,30 @@ export async function processInvoice(id) {
         method: extracted.method,
         validation: validation.state,
       });
+      const bill = await billModel.getBillByInvoice(c, id, null, true);
+      if (bill) {
+        const recResult = reconcileBillWithInvoice({
+          bill,
+          invoiceData: data,
+          extraction: extracted,
+          mimeType: doc.mime_type,
+          invoiceVersion: invoice.data_version,
+          processingState: 'ready',
+        });
+        await billModel.insertReconciliation(c, {
+          invoiceId: id,
+          billId: bill.id,
+          userId: row.owner_id,
+          result: recResult,
+          trigger: 'auto',
+        });
+        await model.audit(c, row.owner_id, id, 'bill_reconciliation_recorded', {
+          status: recResult.status,
+          billVersion: recResult.billVersion,
+          invoiceVersion: recResult.invoiceVersion,
+          trigger: 'auto',
+        });
+      }
     });
   } catch (e) {
     if (row) {
@@ -106,6 +160,30 @@ export async function processInvoice(id) {
         await model.audit(c, row.owner_id, id, 'extraction_failed', {
           code: e instanceof AppError ? e.code : 'EXTRACTION_ERROR',
         });
+        const bill = await billModel.getBillByInvoice(c, id, null, true);
+        if (bill) {
+          const recResult = reconcileBillWithInvoice({
+            bill,
+            invoiceData: row.data || {},
+            extraction: null,
+            mimeType: null,
+            invoiceVersion: row.data_version,
+            processingState: 'failed',
+          });
+          await billModel.insertReconciliation(c, {
+            invoiceId: id,
+            billId: bill.id,
+            userId: row.owner_id,
+            result: recResult,
+            trigger: 'auto',
+          });
+          await model.audit(c, row.owner_id, id, 'bill_reconciliation_recorded', {
+            status: recResult.status,
+            billVersion: recResult.billVersion,
+            invoiceVersion: recResult.invoiceVersion,
+            trigger: 'auto',
+          });
+        }
       }).catch(() => {});
     }
   }
@@ -210,4 +288,115 @@ export async function manualVerification(id, user, body, file) {
     if (doc) await discardFile(doc.key);
     throw e;
   }
+}
+export async function saveBill(invoiceId, user, body) {
+  return transaction(async (c) => {
+    const invoice = await owned(c, invoiceId, user, true);
+    if (invoice.review_state !== 'draft') {
+      fail('Chỉ cập nhật bill mua hàng khi hồ sơ đang ở bản nháp.', 'EDIT_STATE', 409);
+    }
+    const { bill } = validateAndNormalizeBill(body?.bill, { strict: true });
+    const existing = await billModel.getBillByInvoice(c, invoiceId, user, true);
+    if (existing) {
+      if (!Number.isInteger(Number(body?.version)) || Number(body.version) !== existing.data_version) {
+        fail('Bill mua hàng đã thay đổi. Tải lại để tránh ghi đè dữ liệu.', 'VERSION_CONFLICT', 409);
+      }
+      const saved = await billModel.upsertBill(c, {
+        ownerId: user,
+        invoiceId,
+        bill,
+        existingBill: existing,
+      });
+      await model.audit(c, user, invoiceId, 'bill_updated', {
+        fromVersion: existing.data_version,
+        toVersion: saved.version,
+        totalAmount: bill.totalAmount,
+      });
+      return { ok: true, version: saved.version };
+    }
+    const created = await billModel.upsertBill(c, {
+      ownerId: user,
+      invoiceId,
+      bill,
+    });
+    await model.audit(c, user, invoiceId, 'bill_created', {
+      source: bill.source,
+      totalAmount: bill.totalAmount,
+    });
+    if (['ready', 'failed'].includes(invoice.processing_state)) {
+      const freshBill = await billModel.getBillByInvoice(c, invoiceId, user, true);
+      const extraction = (
+        await c.query(
+          'SELECT id,method,extracted_data,metadata,status,created_at FROM extraction_runs WHERE invoice_id=$1 ORDER BY created_at DESC LIMIT 1',
+          [invoiceId],
+        )
+      ).rows[0] || null;
+      const recResult = reconcileBillWithInvoice({
+        bill: freshBill,
+        invoiceData: invoice.data,
+        extraction,
+        mimeType: invoice.mime_type,
+        invoiceVersion: invoice.data_version,
+        processingState: invoice.processing_state,
+      });
+      await billModel.insertReconciliation(c, {
+        invoiceId,
+        billId: freshBill.id,
+        userId: user,
+        result: recResult,
+        trigger: 'auto',
+      });
+      await model.audit(c, user, invoiceId, 'bill_reconciliation_recorded', {
+        status: recResult.status,
+        billVersion: recResult.billVersion,
+        invoiceVersion: recResult.invoiceVersion,
+        trigger: 'auto',
+      });
+    }
+    return { ok: true, version: created.version };
+  });
+}
+export async function rerunBillReconciliation(invoiceId, user, body = {}) {
+  return transaction(async (c) => {
+    const invoice = await owned(c, invoiceId, user, true);
+    if (['queued', 'processing'].includes(invoice.processing_state)) {
+      fail('Tài liệu đang xử lý. Chờ trích xuất xong trước khi đối chiếu lại.', 'NOT_READY', 409);
+    }
+    const bill = await billModel.getBillByInvoice(c, invoiceId, user, true);
+    if (!bill) fail('Hồ sơ chưa có bill mua hàng để đối chiếu.', 'BILL_NOT_FOUND', 404);
+    if (body.billVersion != null && Number(body.billVersion) !== bill.data_version) {
+      fail('Bill mua hàng đã thay đổi. Tải lại trước khi đối chiếu lại.', 'VERSION_CONFLICT', 409);
+    }
+    if (body.invoiceVersion != null && Number(body.invoiceVersion) !== invoice.data_version) {
+      fail('Dữ liệu hóa đơn đã thay đổi. Tải lại trước khi đối chiếu lại.', 'VERSION_CONFLICT', 409);
+    }
+    const extraction = (
+      await c.query(
+        'SELECT id,method,extracted_data,metadata,status,created_at FROM extraction_runs WHERE invoice_id=$1 ORDER BY created_at DESC LIMIT 1',
+        [invoiceId],
+      )
+    ).rows[0] || null;
+    const recResult = reconcileBillWithInvoice({
+      bill,
+      invoiceData: invoice.data,
+      extraction,
+      mimeType: invoice.mime_type,
+      invoiceVersion: invoice.data_version,
+      processingState: invoice.processing_state,
+    });
+    const inserted = await billModel.insertReconciliation(c, {
+      invoiceId,
+      billId: bill.id,
+      userId: user,
+      result: recResult,
+      trigger: 'manual_rerun',
+    });
+    await model.audit(c, user, invoiceId, 'bill_reconciliation_recorded', {
+      status: recResult.status,
+      billVersion: recResult.billVersion,
+      invoiceVersion: recResult.invoiceVersion,
+      trigger: 'manual_rerun',
+    });
+    return inserted;
+  });
 }

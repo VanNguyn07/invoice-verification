@@ -13,10 +13,13 @@ Frontend dùng proxy Vite; không gửi cookie/token của cổng thuế sang tr
 | GET | /auth/me | Tài khoản hiện tại |
 | POST | /auth/logout | Kết thúc phiên |
 | GET | /dashboard | Thống kê và hồ sơ mới nhất |
-| GET | /invoices?q=&status=&page= | Tìm kiếm, lọc, phân trang 20 hồ sơ |
-| POST | /invoices | Multipart `file`; trả 202 và id; xử lý theo hàng đợi cục bộ |
-| GET | /invoices/:id | Dữ liệu, phiên bản, lỗi/cảnh báo, đối chiếu, lịch sử |
+| GET | /invoices?q=&status=&page= | Tìm kiếm, lọc, phân trang 20 hồ sơ (kèm `bill_reconciliation_status` nếu có bill) |
+| POST | /invoices | Multipart `file` và tùy chọn JSON `bill`; trả 202 và id; kiểm tra bill trước khi lưu PDF |
+| POST | /bills/import-excel | Multipart `file` (.xlsx); nhận diện và chuẩn hóa dữ liệu bill mua hàng cùng cảnh báo dòng |
+| GET | /invoices/:id | Dữ liệu, phiên bản, lỗi/cảnh báo, đối chiếu cổng thuế, `purchaseBill`, `billReconciliation`, lịch sử |
 | PUT | /invoices/:id | JSON `{version,data}`; cần ở bản nháp, đã xử lý |
+| PUT | /invoices/:id/bill | JSON `{version?,bill}`; lưu/cập nhật bill mua hàng và tăng phiên bản bill |
+| POST | /invoices/:id/bill-reconciliation/rerun | JSON `{billVersion?,invoiceVersion?}`; đối chiếu lại bill với hóa đơn và lưu lịch sử |
 | POST | /invoices/:id/retry | Xử lý lại tài liệu bị lỗi |
 | POST | /invoices/:id/review | `{version,action,reason}`; action: submit/accept/reject/reopen |
 | POST | /invoices/:id/company/captcha | `{version,previousSessionId?}`; ảnh và phiên CAPTCHA |
@@ -27,6 +30,6 @@ Frontend dùng proxy Vite; không gửi cookie/token của cổng thuế sang tr
 | GET | /history | 200 sự kiện gần nhất |
 | GET | /settings | Phạm vi và quy tắc đang áp dụng |
 
-Lỗi trả `{error:{code,message}}`. Các mã chính: UNAUTHENTICATED (401), VERSION_CONFLICT (409), VALIDATION_BLOCKED (409), SOURCE_MISMATCH (409), REASON_REQUIRED (400), DATABASE_UNAVAILABLE (503). Lỗi TLS/CAPTCHA/timeout giữ phân loại từ bộ kết nối nguồn MST.
+Lỗi trả `{error:{code,message,diagnostics?}}`. Các mã chính: UNAUTHENTICATED (401), INVALID_BILL (400), INVALID_EXCEL (400), VERSION_CONFLICT (409), VALIDATION_BLOCKED (409), SOURCE_MISMATCH (409), REASON_REQUIRED (400), DATABASE_UNAVAILABLE (503). Lỗi TLS/CAPTCHA/timeout giữ phân loại từ bộ kết nối nguồn MST.
 
 Bằng chứng bắt buộc khi ghi nhận MATCH hoặc MISMATCH thủ công. Outcome UNAVAILABLE cho phép không có tệp. Nguồn đối chiếu hóa đơn cố định là cổng thuế; không nhận URL tùy ý từ người dùng.

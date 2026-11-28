@@ -5,11 +5,21 @@ export const invoiceService = {
   dashboard: () => request('/dashboard'),
   history: () => request('/history'),
   settings: () => request('/settings'),
-  upload: (file) => {
+  upload: (file, bill = null) => {
     const body = new FormData();
     body.append('file', file);
+    if (bill) body.append('bill', JSON.stringify(bill));
     return request('/invoices', { method: 'POST', body });
   },
+  importBillExcel: (file) => {
+    const body = new FormData();
+    body.append('file', file);
+    return request('/bills/import-excel', { method: 'POST', body });
+  },
+  saveBill: (id, bill, version) =>
+    request(`/invoices/${id}/bill`, { method: 'PUT', body: { bill, version } }),
+  rerunBillReconciliation: (id, versions = {}) =>
+    request(`/invoices/${id}/bill-reconciliation/rerun`, { method: 'POST', body: versions }),
   save: (id, data, version) =>
     request('/invoices/' + id, { method: 'PUT', body: { data, version } }),
   review: (id, action, reason, version) =>

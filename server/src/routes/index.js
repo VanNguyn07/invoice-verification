@@ -3,13 +3,14 @@ import multer from 'multer';
 import * as auth from '../controllers/auth.controller.js';
 import * as invoices from '../controllers/invoice.controller.js';
 import * as company from '../controllers/company.controller.js';
+import * as bills from '../controllers/bill.controller.js';
 import { requireAuth } from '../middleware/auth.js';
 import { config } from '../config/env.js';
 import { fail } from '../lib/errors.js';
 export const router = Router();
 const uploads = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: config.maxBytes, files: 1, fields: 12, fieldSize: 16000 },
+  limits: { fileSize: config.maxBytes, files: 1, fields: 12, fieldSize: 512 * 1024 },
 });
 const counts = new Map();
 function limit(max, minutes) {
@@ -55,6 +56,7 @@ router.get('/settings', (req, res) =>
   }),
 );
 router.get('/invoices/export.csv', invoices.exportCsv);
+router.post('/bills/import-excel', limit(30, 10), uploads.single('file'), bills.importExcel);
 router.get('/invoices', invoices.list);
 router.post('/invoices', limit(20, 10), uploads.single('file'), invoices.upload);
 router.param('id', (req, res, next, id) => {
@@ -66,6 +68,8 @@ router.param('id', (req, res, next, id) => {
 });
 router.get('/invoices/:id', invoices.detail);
 router.put('/invoices/:id', invoices.save);
+router.put('/invoices/:id/bill', bills.saveBill);
+router.post('/invoices/:id/bill-reconciliation/rerun', bills.rerunReconciliation);
 router.post('/invoices/:id/review', invoices.review);
 router.post('/invoices/:id/retry', invoices.retry);
 router.post('/invoices/:id/company/captcha', limit(10, 1), company.captcha);

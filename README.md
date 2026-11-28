@@ -40,8 +40,8 @@ Không commit `.env`. Nếu chưa có role/database, xem `server/db/000_create_d
 
 ## Sử dụng
 
-1. Đăng nhập, vào **Tiếp nhận tài liệu**, chọn một PDF, PNG, JPG hoặc XML. Mặc định tối đa 15 MB, PDF tối đa 10 trang; mỗi tài liệu chứa một hóa đơn.
-2. Mở hồ sơ trong **Workspace**, xem bản gốc ở bên trái và dữ liệu bên phải. PDF có lớp chữ được đọc trực tiếp; ảnh/trang scan dùng Tesseract.js; XML được đọc cấu trúc.
+1. Đăng nhập, vào **Tiếp nhận tài liệu**, hoàn thiện **bill mua hàng** (nhập thủ công hoặc **Import Excel (.xlsx)** với tên/MST bên bán và dòng hàng đơn giá đã gồm thuế, đơn vị VND). Sau đó chọn hoặc kéo thả tệp PDF hóa đơn GTGT để hệ thống kiểm tra bill, trích xuất hóa đơn và tự động đối chiếu ngầm (hệ thống cũng vẫn hỗ trợ tải PNG, JPG hoặc XML). Mặc định tối đa 15 MB, PDF tối đa 10 trang; mỗi tài liệu chứa một hóa đơn.
+2. Mở hồ sơ trong **Workspace**, xem bản gốc ở bên trái và dữ liệu bên phải. Tab **Đối chiếu bill** hiển thị trạng thái và lịch sử đối chiếu bill mua hàng riêng biệt với tab **Cổng thuế**. PDF có lớp chữ được đọc trực tiếp; ảnh/trang scan dùng Tesseract.js; XML được đọc cấu trúc.
 3. Sửa thông tin chưa chính xác. Số tiền/số lượng nhập không có dấu phân cách hàng nghìn, dùng dấu chấm nếu có phần thập phân. Bấm **Lưu và kiểm tra**.
 4. Tab **Đối chiếu**: lấy CAPTCHA cho MST, tự đọc và nhập; hệ thống dùng kết nối backend đã tích hợp. Không tự giải CAPTCHA hoặc tự lặp request khi bị từ chối.
 5. Với hóa đơn: mở cổng thuế, tự tra rồi ghi nhận khớp/không khớp/chưa đối chiếu được. Kết quả khớp hoặc không khớp cần ảnh/PDF bằng chứng. Kết quả được ghi rõ là **thủ công**.

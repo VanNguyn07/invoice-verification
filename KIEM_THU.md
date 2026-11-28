@@ -23,7 +23,8 @@ File env database tạm có các biến POSTGRES_DB=smartbill_test, POSTGRES_USE
 - Bằng chứng bắt buộc khi ghi nhận khớp/không khớp thủ công; giữ nguồn và phương thức.
 - Chấp nhận còn cảnh báo/chưa đối chiếu cần lý do; nguồn không khớp chặn chấp nhận.
 - Phản hồi nguồn cũ không dùng cho phiên bản dữ liệu mới; kết quả nguồn không đổi thành “đã xác minh” khi chấp nhận nội bộ.
-- Trình duyệt thật: tải PDF, xem PDF, sửa dữ liệu, ghi nhận đối chiếu, xét duyệt, danh sách/lịch sử/cấu hình, màn hình di động.
+- Bill mua hàng & đối chiếu tự động (`bill-reconciliation.test.js`, `product.test.js`, `check-browser.mjs`): nhập thủ công và import `.xlsx` (giữ trường nhận diện khi thiếu dữ liệu, cảnh báo chênh thành tiền dòng, từ chối `.xlsx` hỏng/XXE), chặn tải PDF khi bill chưa hợp lệ, đối chiếu ưu tiên MST rồi tên bên bán và tổng tiền cho cả 6 trạng thái (bao gồm PDF scan ngoài phạm vi hỗ trợ), và giữ lịch sử theo phiên bản bill/hóa đơn khi cần đối chiếu lại.
+- Trình duyệt thật: nhập bill, chặn PDF khi bill lỗi, tải PDF tự động đối chiếu, xem PDF, sửa dữ liệu, ghi nhận đối chiếu cổng thuế, xét duyệt, danh sách/lịch sử/cấu hình, màn hình di động.
 - Hai PDF mẫu: đọc MST, số hóa đơn, tổng tiền và dòng hàng. Không đưa tệp hóa đơn riêng vào Git.
 - OCR trên ảnh dựng từ PDF: xác nhận bộ máy OCR hoạt động, chưa đánh giá độ chính xác đại diện cho mọi loại hóa đơn.
 

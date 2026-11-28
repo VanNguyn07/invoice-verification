@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { pool } from '../config/database.js';
+import * as billModel from './bill.model.js';
+import { computeReconciliationState } from '../services/bill.service.js';
 export async function audit(c, userId, invoiceId, action, details = {}) {
   await c.query(
     'INSERT INTO audit_logs(id,user_id,invoice_id,action,details) VALUES($1,$2,$3,$4,$5)',
@@ -84,7 +86,7 @@ export async function saveData(c, id, data, version, validation) {
 export async function detail(id, owner) {
   const invoice = await getInvoice(pool, id, owner);
   if (!invoice) return null;
-  const [findings, checks, events, runs] = await Promise.all([
+  const [findings, checks, events, runs, purchaseBill, billReconciliations] = await Promise.all([
     pool.query(
       'SELECT * FROM validation_findings WHERE invoice_id=$1 AND invoice_version=$2 ORDER BY severity,created_at',
       [id, invoice.data_version],
@@ -101,13 +103,22 @@ export async function detail(id, owner) {
       'SELECT id,method,extracted_data,metadata,status,created_at FROM extraction_runs WHERE invoice_id=$1 ORDER BY created_at DESC LIMIT 1',
       [id],
     ),
+    billModel.getBillByInvoice(pool, id, owner),
+    billModel.listReconciliations(pool, id),
   ]);
+  const billReconciliation = computeReconciliationState({
+    invoice,
+    bill: purchaseBill,
+    history: billReconciliations,
+  });
   return {
     ...invoice,
     findings: findings.rows,
     checks: checks.rows,
     events: events.rows,
     extraction: runs.rows[0] || null,
+    purchaseBill,
+    billReconciliation,
   };
 }
 export async function list(owner, { q = '', status = '', page = 1 } = {}) {
@@ -138,6 +149,22 @@ export async function list(owner, { q = '', status = '', page = 1 } = {}) {
       values,
     )
   ).rows;
+  if (rows.length) {
+    const { billsByInvoice, latestByInvoice } = await billModel.latestReconciliationsForInvoices(
+      pool,
+      rows.map((r) => r.id),
+    );
+    for (const r of rows) {
+      const bill = billsByInvoice.get(r.id) || null;
+      const latest = latestByInvoice.get(r.id) || null;
+      const state = computeReconciliationState({
+        invoice: r,
+        bill,
+        history: latest ? [latest] : [],
+      });
+      r.bill_reconciliation_status = state ? state.status : null;
+    }
+  }
   return { items: rows, total: Number(count), page: n, pageSize: 20 };
 }
 export async function dashboard(owner) {
