@@ -217,7 +217,7 @@ export function useInvoice(id) {
       'Đã ghi nhận quyết định nội bộ và người thao tác.',
     );
   const retry = () => perform(() => invoiceService.retry(id), 'Đang xử lý lại tài liệu.');
-
+  // Captcha and manual verification
   async function getCaptcha() {
     const result = await perform(() =>
       invoiceService.captcha(id, r.data.data_version, captcha?.sessionId),

@@ -190,6 +190,7 @@ async function ocrImage(bytes) {
   const { access } = await import('node:fs/promises');
   try {
     for (const lang of config.ocrLang.split('+'))
+      // config.ocrLang là ngôn ngữ nhận dạng mặc định là 'vie+eng', có thể mở rộng thêm các ngôn ngữ khác.
       await access(resolve(langPath, lang + '.traineddata.gz'));
   } catch {
     throw new AppError(
@@ -199,12 +200,13 @@ async function ocrImage(bytes) {
     );
   }
   const worker = await createWorker(config.ocrLang, 1, {
-    langPath,
+    // Khởi tạo bộ máy OCR Tesseract.js
+    langPath, //Thư mục chứa dữ liệu ngôn ngữ
     cachePath: langPath,
     logger: () => {},
   });
   try {
-    const { data } = await worker.recognize(bytes);
+    const { data } = await worker.recognize(bytes); // thực hiện nhận dạng chữ trong ảnh
     return { text: data.text, confidence: data.confidence };
   } finally {
     await worker.terminate();

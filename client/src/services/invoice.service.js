@@ -25,12 +25,15 @@ export const invoiceService = {
   review: (id, action, reason, version) =>
     request(`/invoices/${id}/review`, { method: 'POST', body: { action, reason, version } }),
   retry: (id) => request(`/invoices/${id}/retry`, { method: 'POST' }),
+
   captcha: (id, version, previousSessionId) =>
     request(`/invoices/${id}/company/captcha`, {
       method: 'POST',
       body: { version, previousSessionId },
     }),
+
   company: (id, body) => request(`/invoices/${id}/company/verify`, { method: 'POST', body }),
+  
   manual: (id, { evidence, ...values }) => {
     const body = new FormData();
     for (const [k, v] of Object.entries(values)) body.append(k, v ?? '');

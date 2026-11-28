@@ -24,13 +24,11 @@ export function createProductApp() {
       await pool.query('SELECT 1');
       res.json({ ok: true, database: 'connected' });
     } catch {
-      res
-        .status(503)
-        .json({
-          ok: false,
-          database: 'unavailable',
-          message: 'Kiểm tra .env và dịch vụ PostgreSQL.',
-        });
+      res.status(503).json({
+        ok: false,
+        database: 'unavailable',
+        message: 'Kiểm tra .env và dịch vụ PostgreSQL.',
+      });
     }
   });
   app.use('/api', router);

@@ -14,10 +14,12 @@ import { validateAndNormalizeBill, reconcileBillWithInvoice } from './bill.servi
 import { fail, AppError } from '../lib/errors.js';
 const queue = [];
 let running = false;
+
 export const assertVersion = (invoice, version) => {
   if (!Number.isInteger(Number(version)) || Number(version) !== invoice.data_version)
     fail('Hồ sơ đã thay đổi. Tải lại để tránh ghi đè dữ liệu.', 'VERSION_CONFLICT', 409);
 };
+
 export async function owned(c, id, user, lock = false) {
   const invoice = await model.getInvoice(c, id, user, lock);
   if (!invoice) fail('Không tìm thấy hồ sơ.', 'NOT_FOUND', 404);
@@ -64,6 +66,7 @@ export async function upload(user, file, rawBill = null) {
     throw e;
   }
 }
+
 export function enqueue(id) {
   if (!queue.includes(id)) queue.push(id);
   void drain();
@@ -74,12 +77,13 @@ async function drain() {
   try {
     while (queue.length) {
       const id = queue.shift();
-      await processInvoice(id).catch(() => {});
+      await processInvoice(id).catch(() => { });
     }
   } finally {
     running = false;
   }
 }
+
 export async function recoverQueue() {
   const { rows } = await pool.query(
     "UPDATE invoices SET processing_state='queued' WHERE processing_state IN ('processing','queued') RETURNING id",
@@ -87,6 +91,7 @@ export async function recoverQueue() {
   for (const r of rows) queue.push(r.id);
   void drain();
 }
+
 export async function processInvoice(id) {
   let row;
   try {
@@ -188,6 +193,7 @@ export async function processInvoice(id) {
     }
   }
 }
+
 export async function save(id, user, body) {
   return transaction(async (c) => {
     const invoice = await owned(c, id, user, true);
@@ -212,6 +218,7 @@ export async function save(id, user, body) {
     return { ok: true, version };
   });
 }
+
 export async function review(id, user, body) {
   const reason = String(body.reason || '')
     .trim()
@@ -237,6 +244,7 @@ export async function review(id, user, body) {
     return { ok: true, state };
   });
 }
+
 export async function retry(id, user) {
   await transaction(async (c) => {
     const i = await owned(c, id, user, true);
@@ -250,6 +258,7 @@ export async function retry(id, user) {
   enqueue(id);
   return { ok: true };
 }
+
 export async function manualVerification(id, user, body, file) {
   if (!['MATCH', 'MISMATCH', 'UNAVAILABLE'].includes(body.outcome)) fail('Chọn kết quả đối chiếu.');
   const note = String(body.note || '')
