@@ -8,11 +8,23 @@ export const invoiceService = {
     return request('/history' + (qs ? '?' + qs : ''));
   },
   settings: () => request('/settings'),
-  upload: (file, bill = null) => {
+  previewXml: (file) => {
     const body = new FormData();
     body.append('file', file);
+    return request('/xml/preview', { method: 'POST', body });
+  },
+  upload: (file, bill = null, xmlFile = null) => {
+    const body = new FormData();
+    body.append('file', file);
+    if (xmlFile) body.append('xmlFile', xmlFile);
     if (bill) body.append('bill', JSON.stringify(bill));
     return request('/invoices', { method: 'POST', body });
+  },
+  replaceXml: (id, file, version = null) => {
+    const body = new FormData();
+    body.append('file', file);
+    if (version != null) body.append('version', String(version));
+    return request(`/invoices/${id}/xml`, { method: 'PUT', body });
   },
   importBillExcel: (file) => {
     const body = new FormData();
@@ -21,8 +33,11 @@ export const invoiceService = {
   },
   saveBill: (id, bill, version) =>
     request(`/invoices/${id}/bill`, { method: 'PUT', body: { bill, version } }),
+  removeBill: (id) => request(`/invoices/${id}/bill`, { method: 'DELETE' }),
   rerunBillReconciliation: (id, versions = {}) =>
     request(`/invoices/${id}/bill-reconciliation/rerun`, { method: 'POST', body: versions }),
+  createConnectorSession: (id) =>
+    request(`/invoices/${id}/connector-sessions`, { method: 'POST' }),
   save: (id, data, version) =>
     request('/invoices/' + id, { method: 'PUT', body: { data, version } }),
   review: (id, action, reason, version) =>

@@ -27,13 +27,22 @@ export function Badge({ state, children }) {
     FOUND: 'bg-emerald-50 text-emerald-800',
     MATCH: 'bg-emerald-50 text-emerald-800',
     MISMATCH: 'bg-red-50 text-red-700',
+    NOT_FOUND: 'bg-red-50 text-red-700',
+    ERROR: 'bg-red-50 text-red-700',
     MATCHED: 'bg-emerald-50 text-emerald-800',
+    MISMATCHED: 'bg-red-50 text-red-700',
+    INSUFFICIENT_DATA: 'bg-amber-50 text-amber-800',
     AMOUNT_MISMATCH: 'bg-red-50 text-red-700',
     SELLER_TAX_CODE_MISMATCH: 'bg-red-50 text-red-700',
     SELLER_UNIDENTIFIED: 'bg-amber-50 text-amber-800',
     INSUFFICIENT_PDF_DATA: 'bg-slate-100 text-slate-700',
     NEEDS_RECONCILIATION: 'bg-amber-50 text-amber-800',
     PENDING: 'bg-slate-100 text-slate-600',
+    matched: 'bg-emerald-50 text-emerald-800',
+    mismatched: 'bg-red-50 text-red-700',
+    missing: 'bg-amber-50 text-amber-800',
+    unreadable: 'bg-slate-100 text-slate-600',
+    not_applicable: 'bg-slate-50 text-slate-500',
   };
   return (
     <span
@@ -124,7 +133,7 @@ export function Field({ label, value, onChange, type = 'text', disabled = false,
     </label>
   );
 }
-export function Modal({ title, onClose, children }) {
+export function Modal({ title, onClose, children, wide = false }) {
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4"
@@ -132,7 +141,9 @@ export function Modal({ title, onClose, children }) {
       aria-modal="true"
       aria-label={title}
     >
-      <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white shadow-2xl">
+      <div
+        className={`max-h-[90vh] w-full ${wide ? 'max-w-4xl' : 'max-w-xl'} overflow-y-auto rounded-2xl bg-white shadow-2xl`}
+      >
         <div className="flex items-center justify-between border-b border-slate-100 p-6">
           <h2 className="text-lg font-semibold">{title}</h2>
           <button aria-label="Đóng" onClick={onClose} className="rounded-lg p-2 hover:bg-slate-100">

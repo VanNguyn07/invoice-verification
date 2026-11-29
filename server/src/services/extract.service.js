@@ -166,6 +166,21 @@ export function extractXML(text) {
   }));
   const rates = [...new Set(data.items.map((x) => x.taxRate).filter(Boolean))];
   data.taxRate = rates.length === 1 ? rates[0] : rates.length > 1 ? 'MIXED' : '';
+  const mccqt = find(tree, 'MCCQT');
+  const taxAuthorityCode = typeof mccqt === 'string' ? mccqt.slice(0, 64) : '';
+  const itemDiscountSum = items.reduce((acc, it) => {
+    const val = xmlNum(it?.STCKhau);
+    return val ? acc + Number(val) : acc;
+  }, 0);
+  const discountAmount =
+    xmlNum(p.TTCKTMai) || xmlNum(p.TTCK) || (itemDiscountSum > 0 ? String(itemDiscountSum) : '');
+  const feeList = p.DSLPhi?.LPhi ? (Array.isArray(p.DSLPhi.LPhi) ? p.DSLPhi.LPhi : [p.DSLPhi.LPhi]) : [];
+  const itemFeeSum = feeList.reduce((acc, fee) => {
+    const val = xmlNum(fee?.TPhi);
+    return val ? acc + Number(val) : acc;
+  }, 0);
+  const feeAmount = xmlNum(p.TTPhi) || xmlNum(p.TPhi) || (itemFeeSum > 0 ? String(itemFeeSum) : '');
+  const hasSignatureNode = /<(?:[a-z0-9_]+:)?Signature\b/i.test(text);
   return {
     data,
     metadata: {
@@ -178,6 +193,14 @@ export function extractXML(text) {
         buyerAccount: xmlText(n.NMua?.STKNHang, 64),
         buyerBank: xmlText(n.NMua?.TNHang),
         totalInWords: xmlText(p.TgTTTBChu, 1000),
+      },
+      xmlExtras: {
+        formNumber: xmlText(t.KHMSHDon, 32),
+        invoiceTitle: xmlText(t.THDon, 200),
+        taxAuthorityCode,
+        discountAmount,
+        feeAmount,
+        hasSignatureNode,
       },
       digitalSignatureVerified: false,
       notes: ['XML chỉ được đọc cấu trúc; chưa xác minh chữ ký số.'],

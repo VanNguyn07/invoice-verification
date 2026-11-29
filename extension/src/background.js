@@ -5,17 +5,111 @@
   if (!extApi?.runtime?.onMessage) return;
 
   const TAB_KEY_PREFIX = 'tabResult:';
-  const tabKey = (tabId) => `${TAB_KEY_PREFIX}${tabId}`;
+  const SESSION_KEY_PREFIX = 'tabSession:';
+  const TRANSFER_KEY_PREFIX = 'tabTransfer:';
 
-  async function setBadge(tabId, text) {
+  const tabKey = (tabId) => `${TAB_KEY_PREFIX}${tabId}`;
+  const sessionKey = (tabId) => `${SESSION_KEY_PREFIX}${tabId}`;
+  const transferKey = (tabId) => `${TRANSFER_KEY_PREFIX}${tabId}`;
+
+  async function setBadge(tabId, text, color = '#1b523d') {
     if (!extApi.action || tabId == null) return;
     try {
       await extApi.action.setBadgeText({ text, tabId });
       if (text) {
-        await extApi.action.setBadgeBackgroundColor({ color: '#1b523d', tabId });
+        await extApi.action.setBadgeBackgroundColor({ color, tabId });
       }
     } catch {
       // Tab may already be closed
+    }
+  }
+
+  async function notifySourceTab(session, status) {
+    if (!session?.sourceTabId || !extApi.tabs?.sendMessage) return;
+    try {
+      await extApi.tabs.sendMessage(session.sourceTabId, {
+        type: 'CONNECTOR_SESSION_STATUS',
+        sessionId: session.sessionId,
+        invoiceId: session.invoiceId,
+        status,
+      });
+    } catch {
+      // Source SmartBill tab may have navigated or closed
+    }
+  }
+
+  async function setTransferState(tabId, session, transfer) {
+    if (tabId == null) return;
+    const payload = { ...transfer, updatedAt: new Date().toISOString() };
+    await extApi.storage.local.set({ [transferKey(tabId)]: payload });
+    await notifySourceTab(session, payload);
+  }
+
+  async function submitBoundSessionIfPresent(tabId, result) {
+    const sKey = sessionKey(tabId);
+    const data = await extApi.storage.local.get(sKey);
+    const session = data?.[sKey];
+    if (!session || !session.token || !session.submissionEndpoint) return;
+
+    if (session.expiresAt && new Date(session.expiresAt).getTime() <= Date.now()) {
+      await extApi.storage.local.remove(sKey);
+      await setTransferState(tabId, session, {
+        state: 'error',
+        code: 'CONNECTOR_SESSION_EXPIRED',
+        message: 'Phiên kiểm tra đã hết hạn. Hãy mở lại phiên mới từ SmartBill.',
+      });
+      await setBadge(tabId, 'ERR', '#b42318');
+      return;
+    }
+
+    await setTransferState(tabId, session, {
+      state: 'sending',
+      message: 'Đang gửi kết quả từ Cổng thuế về SmartBill...',
+    });
+
+    try {
+      const response = await fetch(session.submissionEndpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token: session.token,
+          payload: result,
+        }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const terminalCodes = [
+          'CONNECTOR_SESSION_USED',
+          'CONNECTOR_SESSION_EXPIRED',
+          'CONNECTOR_SESSION_STALE',
+          'CONNECTOR_SESSION_INVALID',
+        ];
+        if (terminalCodes.includes(body?.code)) {
+          await extApi.storage.local.remove(sKey);
+        }
+        await setTransferState(tabId, session, {
+          state: 'error',
+          code: body?.code || 'SUBMISSION_FAILED',
+          message: body?.message || 'Không gửi được kết quả về SmartBill.',
+        });
+        await setBadge(tabId, 'ERR', '#b42318');
+        return;
+      }
+
+      await extApi.storage.local.remove(sKey);
+      await setTransferState(tabId, session, {
+        state: 'synced',
+        message: 'Đã chuyển kết quả kiểm tra Cổng thuế về hồ sơ SmartBill.',
+        result: body,
+      });
+      await setBadge(tabId, 'SYNC', '#143a29');
+    } catch {
+      await setTransferState(tabId, session, {
+        state: 'error',
+        code: 'NETWORK_ERROR',
+        message: 'Không kết nối được tới máy chủ SmartBill. Có thể xuất JSON để lưu tạm.',
+      });
+      await setBadge(tabId, 'ERR', '#b42318');
     }
   }
 
@@ -23,12 +117,52 @@
     if (tabId == null || !result) return;
     await extApi.storage.local.set({ [tabKey(tabId)]: result });
     await setBadge(tabId, 'OK');
+    await submitBoundSessionIfPresent(tabId, result);
   }
 
-  async function clearTabState(tabId) {
+  async function clearTabState(tabId, { clearSession = false } = {}) {
     if (tabId == null) return;
-    await extApi.storage.local.remove(tabKey(tabId));
+    const keys = [tabKey(tabId), transferKey(tabId)];
+    if (clearSession) keys.push(sessionKey(tabId));
+    await extApi.storage.local.remove(keys);
     await setBadge(tabId, '');
+  }
+
+  async function startConnectorSession(session, senderTabId) {
+    if (!session?.token || !session?.portalUrl) {
+      return { ok: false, error: 'Thiếu thông tin phiên kết nối SmartBill.' };
+    }
+    const createdTab = await extApi.tabs.create({
+      url: session.portalUrl,
+      active: true,
+    });
+    const portalTabId = createdTab?.id;
+    if (portalTabId == null) {
+      return { ok: false, error: 'Không mở được tab Cổng thuế.' };
+    }
+    const submissionEndpoint =
+      session.submissionEndpoint ||
+      `${session.appOrigin || ''}/api/connector/submissions`;
+    const bound = {
+      sessionId: session.sessionId,
+      token: session.token,
+      submissionEndpoint,
+      portalUrl: session.portalUrl,
+      expectedIdentity: session.expectedIdentity || {},
+      expiresAt: session.expiresAt,
+      invoiceId: session.invoiceId,
+      sourceTabId: senderTabId ?? null,
+    };
+    await extApi.storage.local.set({
+      [sessionKey(portalTabId)]: bound,
+      [transferKey(portalTabId)]: {
+        state: 'waiting',
+        message: 'Đã gắn kết với hồ sơ SmartBill. Tải XML và nhập CAPTCHA trên Cổng thuế.',
+        updatedAt: new Date().toISOString(),
+      },
+    });
+    await setBadge(portalTabId, 'WAIT', '#3f6212');
+    return { ok: true, tabId: portalTabId };
   }
 
   async function pruneOrphanedResults() {
@@ -46,8 +180,11 @@
           keysToRemove.push(key);
           continue;
         }
-        if (key.startsWith(TAB_KEY_PREFIX)) {
-          const id = Number(key.slice(TAB_KEY_PREFIX.length));
+        const prefix = [TAB_KEY_PREFIX, SESSION_KEY_PREFIX, TRANSFER_KEY_PREFIX].find((p) =>
+          key.startsWith(p),
+        );
+        if (prefix) {
+          const id = Number(key.slice(prefix.length));
           if (!Number.isInteger(id) || !openIds.has(id)) {
             keysToRemove.push(key);
           }
@@ -64,18 +201,23 @@
   extApi.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const senderTabId = sender?.tab?.id;
 
+    if (message?.type === 'START_CONNECTOR_SESSION') {
+      void startConnectorSession(message.session, senderTabId).then(sendResponse);
+      return true;
+    }
+
     if (message?.type === 'TAB_RESULT_UPDATED' && senderTabId != null) {
       void saveTabState(senderTabId, message.result).then(() => sendResponse({ ok: true }));
       return true;
     }
 
     if (message?.type === 'TAB_RESULT_CLEARED' && senderTabId != null) {
-      void clearTabState(senderTabId).then(() => sendResponse({ ok: true }));
+      void clearTabState(senderTabId, { clearSession: false }).then(() => sendResponse({ ok: true }));
       return true;
     }
 
     if (message?.type === 'CLEAR_TAB_RESULT' && message.tabId != null) {
-      void clearTabState(message.tabId).then(() => sendResponse({ ok: true }));
+      void clearTabState(message.tabId, { clearSession: false }).then(() => sendResponse({ ok: true }));
       return true;
     }
 
@@ -84,14 +226,16 @@
 
   if (extApi.tabs?.onRemoved) {
     extApi.tabs.onRemoved.addListener((tabId) => {
-      void clearTabState(tabId);
+      void clearTabState(tabId, { clearSession: true });
     });
   }
 
   if (extApi.tabs?.onUpdated) {
     extApi.tabs.onUpdated.addListener((tabId, changeInfo) => {
-      if (changeInfo?.status === 'loading') {
-        void clearTabState(tabId);
+      if (changeInfo?.url && !changeInfo.url.startsWith('https://hoadondientu.gdt.gov.vn')) {
+        void clearTabState(tabId, { clearSession: true });
+      } else if (changeInfo?.status === 'loading') {
+        void clearTabState(tabId, { clearSession: false });
       }
     });
   }

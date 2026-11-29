@@ -4,6 +4,9 @@
   const extApi = globalThis.browser ?? globalThis.chrome;
   const emptyState = document.getElementById('empty-state');
   const resultView = document.getElementById('result-view');
+  const connectorBanner = document.getElementById('connector-banner');
+  const connectorPill = document.getElementById('connector-pill');
+  const connectorMessage = document.getElementById('connector-message');
   const actionStatus = document.getElementById('action-status');
   const rescanBtn = document.getElementById('rescan-btn');
   const exportBtn = document.getElementById('export-btn');
@@ -11,9 +14,36 @@
   const clearBtn = document.getElementById('clear-btn');
 
   const tabKey = (tabId) => `tabResult:${tabId}`;
+  const sessionKey = (tabId) => `tabSession:${tabId}`;
+  const transferKey = (tabId) => `tabTransfer:${tabId}`;
 
   let currentResult = null;
   let activeTabId = null;
+
+  function renderConnectorBanner(session, transfer) {
+    if (!connectorBanner) return;
+    if (!session && !transfer) {
+      connectorBanner.classList.add('hidden');
+      return;
+    }
+    connectorBanner.classList.remove('hidden');
+    if (transfer?.state === 'synced') {
+      connectorPill.textContent = 'Đã đồng bộ';
+      connectorMessage.textContent = transfer.message || 'Đã gửi về SmartBill.';
+    } else if (transfer?.state === 'error') {
+      connectorPill.textContent = 'Lỗi đồng bộ';
+      connectorMessage.textContent = transfer.message || 'Không gửi được về SmartBill.';
+    } else if (transfer?.state === 'sending') {
+      connectorPill.textContent = 'Đang gửi';
+      connectorMessage.textContent = transfer.message || 'Đang đồng bộ về SmartBill...';
+    } else {
+      const id = session?.expectedIdentity;
+      const label = id ? `${id.sellerTaxCode || ''} · ${id.symbol || ''} · ${id.number || ''}` : '';
+      connectorPill.textContent = 'Chờ kiểm tra';
+      connectorMessage.textContent =
+        transfer?.message || `Đang gắn với hồ sơ SmartBill ${label}`.trim();
+    }
+  }
 
   function setText(id, text) {
     const el = document.getElementById(id);
@@ -110,9 +140,15 @@
 
   async function loadTabScopedResult(tabId, { showStatus = false } = {}) {
     if (tabId == null) {
+      renderConnectorBanner(null, null);
       renderResult(null);
       return;
     }
+
+    const sKey = sessionKey(tabId);
+    const tKey = transferKey(tabId);
+    const sessionData = await extApi.storage.local.get([sKey, tKey]);
+    renderConnectorBanner(sessionData?.[sKey] || null, sessionData?.[tKey] || null);
 
     // Prefer live extraction from this exact active tab so stale/other-tab results can never leak
     try {

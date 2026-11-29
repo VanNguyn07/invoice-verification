@@ -128,20 +128,28 @@ const POS_SECOND_HTML = POS_UNSIGNED_HTML
   .replace('C26MYY', 'C26MZZ')
   .replace('HỘ KINH DOANH MẪU', 'CỬA HÀNG BÁN LẺ B');
 
-function createExtensionHarness() {
+function createExtensionHarness({ fetchImpl } = {}) {
   const store = {};
   const badges = new Map();
   const bgMessageListeners = [];
   const tabRemovedListeners = [];
   const tabUpdatedListeners = [];
   const openTabs = []; // { id, windowId, active, contentMessageListeners }
+  const sentTabMessages = [];
+  const fetchCalls = [];
+  let nextCreatedTabId = 500;
 
   const bgApi = {
     storage: {
       local: {
-        async get(key) {
-          if (key == null) return { ...store };
-          return { [key]: store[key] };
+        async get(keys) {
+          if (keys == null) return { ...store };
+          const list = Array.isArray(keys) ? keys : [keys];
+          const out = {};
+          for (const k of list) {
+            if (Object.prototype.hasOwnProperty.call(store, k)) out[k] = store[k];
+          }
+          return out;
         },
         async set(obj) {
           Object.assign(store, obj);
@@ -169,6 +177,14 @@ function createExtensionHarness() {
           })
           .map(({ id, windowId, active }) => ({ id, windowId, active }));
       },
+      async create({ url, active = true }) {
+        const id = nextCreatedTabId++;
+        openTabs.push({ id, windowId: 1, active, url });
+        return { id, windowId: 1, active, url };
+      },
+      async sendMessage(tabId, msg) {
+        sentTabMessages.push({ tabId, msg });
+      },
       onRemoved: { addListener: (fn) => tabRemovedListeners.push(fn) },
       onUpdated: { addListener: (fn) => tabUpdatedListeners.push(fn) },
     },
@@ -178,7 +194,24 @@ function createExtensionHarness() {
     },
   };
 
-  const bgCtx = { globalThis: {}, browser: bgApi, Promise, Set, Number, Object, Array };
+  const mockFetch = async (url, init) => {
+    fetchCalls.push({ url, init });
+    if (fetchImpl) return fetchImpl(url, init);
+    return { ok: true, status: 200, async json() { return { ok: true }; } };
+  };
+
+  const bgCtx = {
+    globalThis: {},
+    browser: bgApi,
+    Promise,
+    Set,
+    Number,
+    Object,
+    Array,
+    Date,
+    JSON,
+    fetch: mockFetch,
+  };
   bgCtx.globalThis = bgCtx;
   vm.runInNewContext(backgroundSource, bgCtx);
 
@@ -197,6 +230,8 @@ function createExtensionHarness() {
     store,
     badges,
     openTabs,
+    sentTabMessages,
+    fetchCalls,
     dispatchToBackground,
     emitTabRemoved(tabId) {
       const idx = openTabs.findIndex((t) => t.id === tabId);
@@ -247,7 +282,14 @@ function createExtensionHarness() {
           msg,
         );
       });
-      await popupPage.exposeFunction('__popupStorageGet', (key) => ({ [key]: store[key] }));
+      await popupPage.exposeFunction('__popupStorageGet', (keys) => {
+        const list = Array.isArray(keys) ? keys : [keys];
+        const out = {};
+        for (const k of list) {
+          if (Object.prototype.hasOwnProperty.call(store, k)) out[k] = store[k];
+        }
+        return out;
+      });
       await popupPage.exposeFunction('__popupStorageRemove', (key) => {
         delete store[key];
       });
@@ -472,4 +514,56 @@ test('Cô lập kết quả giữa 2 tab và 2 cửa sổ, xuất JSON đúng ta
 test('parser module exports extractFromDocument cleanly in Node', () => {
   assert.equal(typeof parser.extractFromDocument, 'function');
   assert.equal(typeof parser.findResultContainer, 'function');
+});
+
+test('background binds connector session strictly per portal tabId and clears single-use token after sync', async () => {
+  const harness = createExtensionHarness();
+  const started = await harness.dispatchToBackground(
+    {
+      type: 'START_CONNECTOR_SESSION',
+      session: {
+        sessionId: 'sess-1',
+        invoiceId: 'inv-1',
+        token: 'secret-token-123',
+        portalUrl: 'https://hoadondientu.gdt.gov.vn/',
+        appOrigin: 'http://localhost:5173',
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        expectedIdentity: { sellerTaxCode: '6001621201', symbol: 'C26THH', number: '28' },
+      },
+    },
+    10,
+  );
+  assert.equal(started.ok, true);
+  assert.equal(started.tabId, 500);
+  assert.equal(harness.badges.get(500), 'WAIT');
+  assert.equal(harness.store['tabSession:500'].token, 'secret-token-123');
+
+  // Initial loading state of portal tab keeps session alive while clearing only tabResult
+  harness.emitTabLoading(500);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(harness.store['tabSession:500'].token, 'secret-token-123');
+
+  // Unbound tab 501 capturing a result does NOT submit or touch tab 500 session
+  await harness.dispatchToBackground(
+    {
+      type: 'TAB_RESULT_UPDATED',
+      result: { fingerprint: 'other', xmlSupplied: { invoiceNumber: '99' } },
+    },
+    501,
+  );
+  assert.equal(harness.fetchCalls.length, 0);
+
+  // Bound tab 500 capturing result auto-POSTs once, clears token, notifies sourceTab 10
+  const captured = {
+    fingerprint: 'fp-500',
+    xmlSupplied: { sellerTaxCode: '6001621201', invoiceSymbol: 'C26THH', invoiceNumber: '28' },
+  };
+  await harness.dispatchToBackground({ type: 'TAB_RESULT_UPDATED', result: captured }, 500);
+  assert.equal(harness.fetchCalls.length, 1);
+  assert.equal(harness.fetchCalls[0].url, 'http://localhost:5173/api/connector/submissions');
+  assert.equal(JSON.parse(harness.fetchCalls[0].init.body).token, 'secret-token-123');
+  assert.equal(harness.store['tabSession:500'], undefined);
+  assert.equal(harness.store['tabTransfer:500'].state, 'synced');
+  assert.equal(harness.badges.get(500), 'SYNC');
+  assert.ok(harness.sentTabMessages.some((m) => m.tabId === 10 && m.msg.status.state === 'synced'));
 });

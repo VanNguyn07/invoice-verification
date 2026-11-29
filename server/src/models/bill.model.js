@@ -184,3 +184,11 @@ export async function latestReconciliationsForInvoices(c, invoiceIds) {
   const latestByInvoice = new Map(recsRes.rows.map((r) => [r.invoice_id, r]));
   return { billsByInvoice, latestByInvoice };
 }
+
+export async function deleteBillByInvoice(c, invoiceId, ownerId) {
+  const { rowCount } = await c.query(
+    'DELETE FROM purchase_bills WHERE invoice_id=$1 AND owner_id=$2',
+    [invoiceId, ownerId],
+  );
+  return rowCount > 0;
+}

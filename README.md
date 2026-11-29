@@ -2,7 +2,7 @@
 
 Ứng dụng xử lý hóa đơn GTGT với ReactJS, TailwindCSS, Node.js/Express theo MVC và PostgreSQL. Giao diện dùng tiếng Việt, một loại vai trò **người vận hành**, hỗ trợ đăng ký và đăng nhập; mỗi tài khoản quản lý hồ sơ riêng.
 
-Luồng làm việc: **tải ảnh/PDF/XML → trích xuất → kiểm tra và sửa cạnh bản gốc → đối chiếu nguồn → xét duyệt nội bộ → lưu lịch sử**.
+Luồng làm việc: **tải PDF/ảnh hóa đơn (tùy chọn kèm XML khuyến nghị hoặc bill mua hàng) → trích xuất PDF → tự động đối chiếu khi có XML/bill → bổ sung XML hoặc bill sau trong Workspace → kiểm tra qua SmartBill Connector / Cổng thuế → xét duyệt nội bộ → lưu lịch sử**.
 
 Tài liệu nghiệp vụ: [Luồng hệ thống, vai trò và tác vụ](LUONG_HE_THONG.md).
 
@@ -40,13 +40,15 @@ Không commit `.env`. Nếu chưa có role/database, xem `server/db/000_create_d
 
 ## Sử dụng
 
-1. Đăng nhập, vào **Tiếp nhận tài liệu**, hoàn thiện **bill mua hàng** (nhập thủ công hoặc **Import Excel (.xlsx)** với tên/MST bên bán và dòng hàng đơn giá đã gồm thuế, đơn vị VND). Sau đó chọn hoặc kéo thả tệp PDF hóa đơn GTGT để hệ thống kiểm tra bill, trích xuất hóa đơn và tự động đối chiếu ngầm (hệ thống cũng vẫn hỗ trợ tải PNG, JPG hoặc XML). Mặc định tối đa 15 MB, PDF tối đa 10 trang; mỗi tài liệu chứa một hóa đơn.
-2. Mở hồ sơ trong **Workspace**, xem bản gốc ở bên trái và dữ liệu bên phải. Tab **Đối chiếu bill** hiển thị trạng thái và lịch sử đối chiếu bill mua hàng riêng biệt với tab **Cổng thuế**. PDF có lớp chữ được đọc trực tiếp; ảnh/trang scan dùng Tesseract.js; XML được đọc cấu trúc.
-3. Sửa thông tin chưa chính xác. Số tiền/số lượng nhập không có dấu phân cách hàng nghìn, dùng dấu chấm nếu có phần thập phân. Bấm **Lưu và kiểm tra**.
-4. Tab **Đối chiếu**: lấy CAPTCHA cho MST, tự đọc và nhập; hệ thống dùng kết nối backend đã tích hợp. Không tự giải CAPTCHA hoặc tự lặp request khi bị từ chối.
-5. Với hóa đơn: mở cổng thuế, tự tra rồi ghi nhận khớp/không khớp/chưa đối chiếu được. Kết quả khớp hoặc không khớp cần ảnh/PDF bằng chứng. Kết quả được ghi rõ là **thủ công**.
-6. Sửa hết lỗi bắt buộc rồi **Gửi xét duyệt**. Người vận hành được tự quyết định nội bộ; khi còn cảnh báo/chưa đối chiếu cần lý do ít nhất 10 ký tự. Thông tin nguồn không khớp phải được làm rõ trước khi chấp nhận.
-7. Xem **Lịch sử hoạt động** (mỗi hồ sơ một dòng theo hoạt động gần nhất), tra cứu danh sách hoặc xuất CSV để mở bằng Excel.
+1. Đăng nhập, vào **Tiếp nhận tài liệu**:
+   - **Hóa đơn PDF / Ảnh (Dữ liệu chính)**: chọn hoặc kéo thả tệp **PDF hóa đơn GTGT** (hoặc ảnh) để tạo hồ sơ và trích xuất dữ liệu ngay lập tức mà không bắt buộc phải có XML hay bill mua hàng. Mặc định tối đa 15 MB, PDF tối đa 10 trang.
+   - **Tệp XML tham chiếu (Khuyến nghị · Tùy chọn)**: có thể chọn tệp `.xml` ngay lúc tiếp nhận (hệ thống đọc cấu trúc tức thì và mở nút **Xem XML**) hoặc bỏ qua và bổ sung sau trong Workspace.
+   - **Bill mua hàng (Tùy chọn bổ sung)**: có thể nhấn **Thêm bill mua hàng** để nhập tay hoặc **Import Excel (.xlsx)** trong modal đối chiếu tham khảo thêm.
+2. Mở hồ sơ trong **Workspace**: khung trái mặc định hiển thị **PDF gốc** (khi có XML cho phép chuyển sang **XML tham chiếu**). Nếu hồ sơ chưa có XML tham chiếu, hệ thống hiển thị trạng thái trung tính **Chưa có nguồn đối chiếu** và nút thêm XML trực tiếp mà không báo lỗi hay chặn xét duyệt. Khung phải giữ 3 tab: **Dữ liệu**, **Đối chiếu**, và **Cổng thuế**.
+3. Sửa thông tin PDF chưa chính xác (không có dấu phân cách hàng nghìn, dùng dấu chấm thập phân) rồi bấm **Lưu và kiểm tra** để hệ thống tự đối chiếu lại PDF–XML.
+4. Trong tab **Cổng thuế**, bấm **Kiểm tra trên Cổng thuế** để mở Cổng hóa đơn điện tử gắn kết với hồ sơ qua **SmartBill Connector** (thu thập kết quả DOM trình duyệt, tự động tái sử dụng trạng thái MST người bán), hoặc dùng tra cứu CAPTCHA backend / ghi nhận thủ công kèm bằng chứng.
+5. Sai lệch PDF–XML (`MISMATCHED`) hoặc lỗi dữ liệu bắt buộc chặn **Gửi xét duyệt**; thiếu bill mua hàng hay chênh lệch bill chỉ là cảnh báo bổ sung không chặn luồng chính. Chấp nhận nội bộ khi còn cảnh báo/thiếu nguồn cần lý do ít nhất 10 ký tự.
+6. Xem **Lịch sử hoạt động** (nhóm theo `invoice_id`, mỗi hồ sơ một dòng), tra cứu danh sách hoặc xuất CSV để mở bằng Excel.
 
 Chỉnh sửa tăng phiên bản dữ liệu. Kết quả đối chiếu của phiên bản cũ chỉ còn giá trị lịch sử; cần đối chiếu lại. Muốn sửa hồ sơ đã gửi/hoàn tất, dùng **Mở lại bản nháp**.
 

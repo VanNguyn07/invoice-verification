@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom';
 import { ArrowUpRight, ChevronLeft, ChevronRight, FileText, LoaderCircle } from 'lucide-react';
 import { useHistory } from '../hooks/useInvoices';
 import { Alert, Badge, Button, Empty, Loading, PageHeading, date, money } from '../components/ui';
-import { reconciliationMeta } from '../utils/bill';
+import { reconciliationMeta, xmlReconciliationMeta } from '../utils/bill';
 
 export default function History() {
   const { data, loading, error, page, setPage } = useHistory();
@@ -84,6 +84,16 @@ export default function History() {
                         ) : (
                           <div className="space-y-1">
                             <Badge state={i.review_state} />
+                            <div>
+                              {i.xml_reconciliation_status ? (
+                                <Badge state={i.xml_reconciliation_status}>
+                                  {xmlReconciliationMeta[i.xml_reconciliation_status]?.label ||
+                                    i.xml_reconciliation_status}
+                                </Badge>
+                              ) : (
+                                <Badge state="pending">Chưa có nguồn đối chiếu</Badge>
+                              )}
+                            </div>
                             {i.bill_reconciliation_status && (
                               <div>
                                 <Badge state={i.bill_reconciliation_status}>

@@ -13,6 +13,10 @@
     }
   },
   "permissions": ["storage"],
+  "host_permissions": [
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
   "action": {
     "default_title": "SmartBill Connector",
     "default_popup": "src/popup.html",
@@ -34,6 +38,11 @@
     {
       "matches": ["https://hoadondientu.gdt.gov.vn/*"],
       "js": ["src/parser.js", "src/content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["http://localhost/*", "http://127.0.0.1/*"],
+      "js": ["src/bridge.js"],
       "run_at": "document_idle"
     }
   ]

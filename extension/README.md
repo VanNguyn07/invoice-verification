@@ -1,6 +1,6 @@
-# SmartBill Connector (Firefox MV3 PoC)
+# SmartBill Connector (Firefox MV3)
 
-Extension trình duyệt Firefox (Manifest V3) độc lập nằm trong thư mục `extension/`. Mục tiêu là hỗ trợ người dùng đọc thụ động kết quả **kiểm tra hóa đơn XML** đang hiển thị trên cổng chính thức `https://hoadondientu.gdt.gov.vn/` (khi thao tác thủ công trên trình duyệt thành công nhưng backend gọi thẳng bị HTTP 403 hoặc in PDF từ trình duyệt bị trang trắng) và xuất JSON có cấu trúc phục vụ kiểm thử.
+Extension trình duyệt Firefox (Manifest V3) độc lập nằm trong thư mục `extension/`. Mục tiêu là hỗ trợ người dùng đọc thụ động kết quả **kiểm tra hóa đơn XML** đang hiển thị trên cổng chính thức `https://hoadondientu.gdt.gov.vn/` (khi thao tác thủ công trên trình duyệt thành công nhưng backend gọi thẳng bị HTTP 403 hoặc in PDF từ trình duyệt bị trang trắng), xuất JSON có cấu trúc và đồng bộ trực tiếp về hồ sơ **SmartBill** thông qua phiên gắn kết ngắn hạn.
 
 ---
 
@@ -10,13 +10,9 @@ Extension trình duyệt Firefox (Manifest V3) độc lập nằm trong thư m�
 2. Truy cập `about:debugging#/runtime/this-firefox`.
 3. Chọn **Load Temporary Add-on…** (Tải tiện ích tạm thời…).
 4. Chọn tệp `extension/manifest.json`.
-5. Mở `https://hoadondientu.gdt.gov.vn/` và thực hiện kiểm tra XML thủ công (tải tệp `.xml`, tự đọc và nhập CAPTCHA).
-6. Khi khung **KẾT QUẢ KIỂM TRA THÔNG TIN HÓA ĐƠN** xuất hiện trên trang, biểu tượng **SmartBill Connector** trên thanh công cụ sẽ hiện huy hiệu `OK`.
-7. Nhấn vào biểu tượng **SmartBill Connector** để xem:
-   - **Dữ liệu do Cổng thuế trả về** (`portalReturned`)
-   - **Dữ liệu từ tệp XML đã tải lên** (`xmlSupplied`)
-   - Các cảnh báo phạm vi/độ tin cậy (`warnings`)
-8. Dùng **Xuất JSON** để tải tệp `smartbill-xml-check-<kyhieu>-<so>.json` hoặc **Sao chép JSON**.
+5. **Cách 1 (Khởi tạo từ SmartBill — khuyến nghị):** Trong tab **Cổng thuế** của Workspace, bấm **Kiểm tra trên Cổng thuế**. `bridge.js` chuyển phiên một lần (`sessionId`, `token`, `expectedIdentity`) tới `background.js`, mở tab `https://hoadondientu.gdt.gov.vn/` gắn riêng cho `tabId` đó. Ngay khi bạn tải `.xml` và nhập CAPTCHA thành công trên Cổng thuế, extension tự động gửi kết quả DOM về `POST /api/connector/submissions`, xóa token một lần và giữ nguyên cô lập giữa các tab/cửa sổ khác nhau.
+6. **Cách 2 (Độc lập):** Mở `https://hoadondientu.gdt.gov.vn/`, thực hiện kiểm tra XML thủ công (tải tệp `.xml`, tự đọc và nhập CAPTCHA). Khi khung **KẾT QUẢ KIỂM TRA THÔNG TIN HÓA ĐƠN** xuất hiện trên trang, biểu tượng **SmartBill Connector** trên thanh công cụ sẽ hiện huy hiệu `OK`.
+7. Nhấn vào biểu tượng **SmartBill Connector** để xem trạng thái đồng bộ SmartBill (nếu có), **Dữ liệu do Cổng thuế trả về** (`portalReturned`), **Dữ liệu từ tệp XML đã tải lên** (`xmlSupplied`), các cảnh báo phạm vi/độ tin cậy (`warnings`), và nút **Xuất JSON** / **Sao chép JSON**.
 
 ---
 
@@ -99,16 +95,15 @@ Extension phân tách rõ hai nguồn dữ liệu dựa trên chính mã hiển 
 
 ## 4. Tuân thủ giới hạn sử dụng & bảo mật
 
-- **Quyền tối thiểu**: Chỉ khai báo `"storage"` trong `manifest.json` và giới hạn `content_scripts` đúng origin `https://hoadondientu.gdt.gov.vn/*`. Không xin quyền `cookies`, `webRequest`, `downloads`, `history` hay `<all_urls>`.
-- **Cô lập theo từng tab và cửa sổ (`tabId`)**: Mỗi kết quả và huy hiệu thanh công cụ (`OK`) được lưu riêng theo khóa `tabResult:<tabId>`. Popup luôn đọc trực tiếp từ tab đang hoạt động trong cửa sổ hiện tại (`tabs.query({ active: true, currentWindow: true })`), không dùng khóa dùng chung giữa các tab/cửa sổ và tự dọn dữ liệu khi tab đóng hoặc điều hướng sang trang khác.
+- **Quyền tối thiểu**: Chỉ khai báo `"storage"` trong `manifest.json` và giới hạn `content_scripts` cho `https://hoadondientu.gdt.gov.vn/*` (`parser.js`, `content.js`) và `http://localhost/*`, `http://127.0.0.1/*` (`bridge.js`). Không xin quyền `cookies`, `webRequest`, `downloads`, `history` hay `<all_urls>`.
+- **Cô lập theo từng tab và cửa sổ (`tabId`)**: Kết quả (`tabResult:<tabId>`), phiên kết nối SmartBill (`tabSession:<tabId>`) và trạng thái đồng bộ (`tabTransfer:<tabId>`) luôn gắn riêng theo `tabId`. Popup chỉ đọc từ tab đang hoạt động trong cửa sổ hiện tại (`tabs.query({ active: true, currentWindow: true })`).
 - **Không vượt kiểm soát truy cập**: Không giải hoặc tự điền CAPTCHA, không gọi lại hoặc phát lại API `validate-xml` bị HTTP 403, không đọc hoặc xuất cookie/token phiên của cổng thuế.
 - **Chỉ đọc thụ động (Read-only DOM)**: Dùng `MutationObserver` đọc khung kết quả sau khi **chính người dùng** thao tác hợp lệ trên trình duyệt.
 
 ---
 
-## 5. Độ tin cậy, giới hạn & tính khả thi tích hợp với SmartBill
+## 5. Độ tin cậy, giới hạn & kiểm thử
 
 - **Phụ thuộc cấu trúc DOM**: Parser dựa vào các tiêu đề và nhãn tiếng Việt hiện tại của cổng thuế. Nếu cổng thuế thay đổi giao diện React/HTML, parser cần cập nhật tương ứng.
-- **Tin cậy ở phía client**: Dữ liệu đọc từ DOM trình duyệt không có chữ ký xác thực từ cổng thuế gửi trực tiếp tới backend SmartBill; người dùng vẫn phải xem là tài liệu tham khảo/đối chiếu hỗ trợ. Nếu tích hợp vào SmartBill ở giai đoạn sau, nên coi đây là **bằng chứng hỗ trợ nhập tay** (gắn cờ nguồn `extension_dom` hoặc yêu cầu ảnh/PDF đối chiếu kèm theo nếu cần), không tự động coi là kết quả API backend chính thức.
-- **Khác biệt giữa hóa đơn máy tính tiền và hóa đơn GTGT chuẩn**: Hóa đơn máy tính tiền mẫu không có khối chữ ký số hoặc thông tin MST người mua; hóa đơn GTGT chuẩn có chữ ký số dự kiến sẽ hiển thị thêm khối `THÔNG TIN CHỮ KÝ SỐ TRÊN HÓA ĐƠN` (`digitalSignatures.available = true`) và cần kiểm thử trực tiếp trên Firefox với một tệp XML GTGT chuẩn có chữ ký số.
-- **Tính khả thi tích hợp**: Cao cho quy trình "human-in-the-loop" (thay thế việc in PDF bị trang trắng hoặc copy/paste thủ công): bước tiếp theo có thể là thêm nút xuất/nhập JSON vào quy trình ghi nhận thủ công trong SmartBill mà vẫn không gửi request tự động tới cổng thuế.
+- **Tin cậy ở phía client**: Backend SmartBill ghi nhận kết quả Connector với `method: 'extension_dom'`, `provenance: 'browser_assisted_dom'`, `authenticatedApi: false` và kiểm tra khớp định danh hóa đơn + token một lần TTL 15 phút + chống replay.
+- **Chạy kiểm thử extension**: `node --test extension/test/parser.test.mjs`.

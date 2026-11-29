@@ -219,7 +219,7 @@ export const querySnapshot = (d) => ({
   number: d.number.replace(/^0+(?=\d)/, ''),
   total: d.total,
 });
-export function reviewPolicy(invoice, findings, checks, action, reason) {
+export function reviewPolicy(invoice, findings, checks, action, reason, xmlReconciliation = null) {
   if (!['submit', 'accept', 'reject', 'reopen'].includes(action))
     fail('Thao tác xét duyệt không hợp lệ.');
   if (invoice.processing_state !== 'ready') fail('Tài liệu chưa xử lý xong.', 'NOT_READY', 409);
@@ -237,6 +237,12 @@ export function reviewPolicy(invoice, findings, checks, action, reason) {
       'VALIDATION_BLOCKED',
       409,
     );
+  if (['submit', 'accept'].includes(action) && xmlReconciliation?.status === 'MISMATCHED')
+    fail(
+      'Kết quả đối chiếu PDF và XML đang có sai lệch. Cần kiểm tra hoặc cập nhật trước khi gửi hoặc chấp nhận.',
+      'XML_RECONCILIATION_MISMATCH',
+      409,
+    );
   const current = [
     ...new Map(
       checks
@@ -246,7 +252,12 @@ export function reviewPolicy(invoice, findings, checks, action, reason) {
     ).values(),
   ];
   const incomplete = !['company', 'invoice'].every((kind) =>
-    current.some((x) => x.kind === kind && ['FOUND', 'MATCH'].includes(x.outcome)),
+    current.some(
+      (x) =>
+        x.kind === kind &&
+        x.method !== 'extension_dom' &&
+        ['FOUND', 'MATCH'].includes(x.outcome),
+    ),
   );
   const mismatch = current.some((x) => x.outcome === 'MISMATCH');
   if (action === 'accept' && mismatch)
@@ -255,9 +266,11 @@ export function reviewPolicy(invoice, findings, checks, action, reason) {
       'SOURCE_MISMATCH',
       409,
     );
+  const xmlInsufficient = xmlReconciliation?.status === 'INSUFFICIENT_DATA';
   if (
     (action === 'reject' ||
-      (action === 'accept' && (incomplete || findings.some((f) => f.severity === 'warning')))) &&
+      (action === 'accept' &&
+        (incomplete || xmlInsufficient || findings.some((f) => f.severity === 'warning')))) &&
     reason.trim().length < 10
   )
     fail(

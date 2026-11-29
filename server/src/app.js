@@ -12,9 +12,20 @@ export function createProductApp() {
     res.set('X-Content-Type-Options', 'nosniff');
     res.set('Referrer-Policy', 'same-origin');
     if (req.path.startsWith('/api')) res.set('Cache-Control', 'no-store');
+    const origin = req.get('Origin');
+    const isConnectorEndpoint = req.path === '/api/connector/submissions';
+    const isExtensionOrigin = Boolean(
+      origin && /^(?:moz|chrome)-extension:\/\/[a-z0-9-]+$/i.test(origin),
+    );
+    if (isConnectorEndpoint && origin && (config.origins.has(origin) || isExtensionOrigin)) {
+      res.set('Access-Control-Allow-Origin', origin);
+      res.set('Vary', 'Origin');
+      res.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
+      res.set('Access-Control-Allow-Headers', 'Content-Type');
+      if (req.method === 'OPTIONS') return res.status(204).end();
+    }
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
-      const origin = req.get('Origin');
-      if (origin && !config.origins.has(origin))
+      if (origin && !config.origins.has(origin) && !(isConnectorEndpoint && isExtensionOrigin))
         return next(new AppError('Nguồn yêu cầu không được phép.', 'ORIGIN_REJECTED', 403));
     }
     next();

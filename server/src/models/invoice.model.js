@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { pool } from '../config/database.js';
 import * as billModel from './bill.model.js';
+import * as xmlModel from './xml.model.js';
 import { computeReconciliationState } from '../services/bill.service.js';
 export async function audit(c, userId, invoiceId, action, details = {}) {
   await c.query(
@@ -86,7 +87,17 @@ export async function saveData(c, id, data, version, validation) {
 export async function detail(id, owner) {
   const invoice = await getInvoice(pool, id, owner);
   if (!invoice) return null;
-  const [findings, checks, events, runs, purchaseBill, billReconciliations] = await Promise.all([
+  const [
+    findings,
+    checks,
+    events,
+    runs,
+    purchaseBill,
+    billReconciliations,
+    xmlReference,
+    xmlReconciliations,
+    connectorSession,
+  ] = await Promise.all([
     pool.query(
       'SELECT * FROM validation_findings WHERE invoice_id=$1 AND invoice_version=$2 ORDER BY severity,created_at',
       [id, invoice.data_version],
@@ -105,12 +116,37 @@ export async function detail(id, owner) {
     ),
     billModel.getBillByInvoice(pool, id, owner),
     billModel.listReconciliations(pool, id),
+    xmlModel.getXmlReferenceByInvoice(pool, id, owner),
+    xmlModel.listXmlReconciliations(pool, id),
+    xmlModel.latestConnectorSessionForInvoice(pool, id),
   ]);
   const billReconciliation = computeReconciliationState({
     invoice,
     bill: purchaseBill,
     history: billReconciliations,
   });
+  const latestXmlReconciliation = xmlReconciliations[0] || null;
+  const xmlReconciliation = xmlReference
+    ? latestXmlReconciliation || {
+        status: ['queued', 'processing'].includes(invoice.processing_state) ? 'PENDING' : 'INSUFFICIENT_DATA',
+        summary: {
+          totalFields: 0,
+          matched: 0,
+          mismatched: 0,
+          missing: 0,
+          unreadable: 0,
+          notApplicable: 0,
+          itemCountPdf: (invoice.data?.items || []).length,
+          itemCountXml: (xmlReference.data?.items || []).length,
+          matchedItems: 0,
+          mismatchedItems: 0,
+          missingItems: 0,
+        },
+        fields: [],
+        items: [],
+        billSnapshot: null,
+      }
+    : null;
   return {
     ...invoice,
     findings: findings.rows,
@@ -119,14 +155,20 @@ export async function detail(id, owner) {
     extraction: runs.rows[0] || null,
     purchaseBill,
     billReconciliation,
+    xmlReference,
+    xmlReconciliation,
+    xmlReconciliationHistory: xmlReconciliations,
+    connectorSession,
   };
 }
 async function attachBillReconciliationStatus(rows) {
   if (!rows.length) return rows;
-  const { billsByInvoice, latestByInvoice } = await billModel.latestReconciliationsForInvoices(
-    pool,
-    rows.map((r) => r.id),
-  );
+  const ids = rows.map((r) => r.id);
+  const [{ billsByInvoice, latestByInvoice }, { xmlRefsByInvoice, latestXmlRecByInvoice }] =
+    await Promise.all([
+      billModel.latestReconciliationsForInvoices(pool, ids),
+      xmlModel.latestXmlReconciliationsForInvoices(pool, ids),
+    ]);
   for (const r of rows) {
     const bill = billsByInvoice.get(r.id) || null;
     const latest = latestByInvoice.get(r.id) || null;
@@ -136,6 +178,13 @@ async function attachBillReconciliationStatus(rows) {
       history: latest ? [latest] : [],
     });
     r.bill_reconciliation_status = state ? state.status : null;
+    const xmlRef = xmlRefsByInvoice.get(r.id) || null;
+    const latestXmlRec = latestXmlRecByInvoice.get(r.id) || null;
+    r.xml_reference_present = Boolean(xmlRef);
+    r.xml_reconciliation_status = xmlRef
+      ? latestXmlRec?.status ||
+        (['queued', 'processing'].includes(r.processing_state) ? 'PENDING' : null)
+      : null;
   }
   return rows;
 }
@@ -202,10 +251,11 @@ export async function insertCheck(
     checkedAt = null,
   },
 ) {
+  const checkId = randomUUID();
   await c.query(
     'INSERT INTO verification_checks(id,invoice_id,user_id,invoice_version,kind,method,outcome,source,query_snapshot,result,note,evidence_document_id,checked_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,coalesce($13::timestamptz,now()))',
     [
-      randomUUID(),
+      checkId,
       id,
       user,
       version,
@@ -221,6 +271,7 @@ export async function insertCheck(
     ],
   );
   await audit(c, user, id, 'verification_recorded', { kind, method, outcome, version });
+  return checkId;
 }
 export async function history(owner, { page = 1, pageSize = 20 } = {}) {
   const n = Math.max(1, Math.min(100000, Number.parseInt(page) || 1));
