@@ -118,8 +118,8 @@ export function validateAndNormalizeBill(input, { strict = true } = {}) {
     fieldErrors.sellerTaxCode = msg;
   }
 
-  if (sellerTaxCode && !/^\d{10}(?:-?\d{3})?$/.test(sellerTaxCode)) {
-    fieldErrors.sellerTaxCode = 'MST bên bán cần 10 chữ số hoặc MST chi nhánh 13 chữ số.';
+  if (sellerTaxCode && !/^(?:\d{10}(?:-?\d{3})?|\d{12})$/.test(sellerTaxCode)) {
+    fieldErrors.sellerTaxCode = 'MST/CCCD bên bán cần 10, 12 chữ số hoặc MST chi nhánh 13 chữ số.';
   }
 
   const rawItems = Array.isArray(input.items) ? input.items : [];

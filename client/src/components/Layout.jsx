@@ -103,10 +103,6 @@ export default function Layout() {
               <span className="font-medium text-slate-600">Không gian làm việc</span>
             </span>
           </div>
-          <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[11px] text-slate-600">
-            <span className="size-1.5 rounded-full bg-emerald-500" />
-            Hóa đơn GTGT · VND
-          </div>
         </header>
         <main className="mx-auto max-w-[1600px] px-5 py-8 lg:px-10 lg:py-10">
           <Outlet />

@@ -375,7 +375,10 @@ test('DOM thật (Playwright): trích xuất hóa đơn GTGT có chữ ký và t
     assert.equal(signedRes.xmlSupplied.verifiedByPortalResponse, false);
     assert.equal(signedRes.xmlSupplied.sellerTaxCode, '6001621201');
     assert.equal(signedRes.xmlSupplied.invoiceSymbol, 'C26THH');
+    assert.equal(signedRes.portalDisplayed.verifiedByPortalResponse, false);
+    assert.equal(signedRes.portalDisplayed.totalAmountText, '4.248.986.000');
     assert.equal(signedRes.portalReturned.verifiedByPortalResponse, true);
+    assert.equal(signedRes.portalReturned.totalAmountText, null);
     assert.equal(signedRes.portalReturned.digitalSignatures.available, true);
     assert.equal(signedRes.portalReturned.digitalSignatures.crlValid, true);
   } finally {
@@ -566,4 +569,62 @@ test('background binds connector session strictly per portal tabId and clears si
   assert.equal(harness.store['tabTransfer:500'].state, 'synced');
   assert.equal(harness.badges.get(500), 'SYNC');
   assert.ok(harness.sentTabMessages.some((m) => m.tabId === 10 && m.msg.status.state === 'synced'));
+});
+
+test('background prevents overlapping in-flight POSTs and unwraps Express error envelope cleanly', async () => {
+  let resolveSlowFetch;
+  const slowHarness = createExtensionHarness({
+    fetchImpl: () =>
+      new Promise((resolve) => {
+        resolveSlowFetch = resolve;
+      }),
+  });
+  await slowHarness.dispatchToBackground(
+    {
+      type: 'START_CONNECTOR_SESSION',
+      session: {
+        sessionId: 'sess-concurrent',
+        invoiceId: 'inv-c',
+        token: 'tok-c',
+        portalUrl: 'https://hoadondientu.gdt.gov.vn/',
+        appOrigin: 'http://localhost:5173',
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      },
+    },
+    10,
+  );
+  const p1 = slowHarness.dispatchToBackground(
+    { type: 'TAB_RESULT_UPDATED', result: { fingerprint: 'fp-1' } },
+    500,
+  );
+  // Wait a microtask so fetch starts before second rapid update arrives
+  await new Promise((r) => setTimeout(r, 15));
+  const p2 = slowHarness.dispatchToBackground(
+    { type: 'TAB_RESULT_UPDATED', result: { fingerprint: 'fp-2' } },
+    500,
+  );
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(slowHarness.fetchCalls.length, 1);
+
+  resolveSlowFetch({
+    ok: false,
+    status: 409,
+    async json() {
+      return {
+        error: {
+          code: 'CONNECTOR_REPLAY_DETECTED',
+          message: 'Kết quả kiểm tra Cổng thuế này đã được ghi nhận trước đó.',
+        },
+      };
+    },
+  });
+  await Promise.all([p1, p2]);
+  assert.equal(slowHarness.fetchCalls.length, 1);
+  assert.equal(slowHarness.store['tabSession:500'], undefined);
+  assert.equal(slowHarness.store['tabTransfer:500'].state, 'error');
+  assert.equal(slowHarness.store['tabTransfer:500'].code, 'CONNECTOR_REPLAY_DETECTED');
+  assert.equal(
+    slowHarness.store['tabTransfer:500'].message,
+    'Kết quả kiểm tra Cổng thuế này đã được ghi nhận trước đó.',
+  );
 });

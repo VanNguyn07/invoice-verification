@@ -500,3 +500,33 @@ test("Client dùng một cookie jar và tái sử dụng kết nối HTTP trong 
     await new Promise((r) => server.close(r));
   }
 });
+
+test("TLS trust chain nạp chứng chỉ GlobalSign GCC R46 OV TLS CA 2025 và không tắt xác minh TLS", async () => {
+  const crypto = await import("node:crypto");
+  const { createUpstreamClient, loadTrustedCaCertificates } = await import("../src/providers.js");
+  const { validateInput } = await import("../src/validation.js");
+
+  const { ca, loadedFiles } = loadTrustedCaCertificates();
+  assert.ok(loadedFiles.includes("globalsign-gcc-r46-ov-tls-ca-2025.pem"));
+  assert.ok(
+    ca.some((pem) => {
+      try {
+        return new crypto.X509Certificate(pem).subject.includes("GlobalSign GCC R46 OV TLS CA 2025");
+      } catch {
+        return false;
+      }
+    }),
+  );
+
+  const client = createUpstreamClient();
+  assert.equal(client.defaults.httpsAgent.options.rejectUnauthorized, true);
+  assert.ok(Array.isArray(client.defaults.httpsAgent.options.ca));
+  client.defaults.httpAgent.destroy();
+  client.defaults.httpsAgent.destroy();
+
+  // Chấp nhận CCCD 12 chữ số cho hộ kinh doanh
+  assert.equal(
+    validateInput("company", { taxCode: "020091009094", captcha: "Ab12" }).taxCode,
+    "020091009094",
+  );
+});

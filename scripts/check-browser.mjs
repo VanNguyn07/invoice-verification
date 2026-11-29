@@ -21,6 +21,7 @@ Object.assign(process.env, {
 const { pool } = await import('../server/src/config/database.js');
 const { createProductApp } = await import('../server/src/app.js');
 const { config } = await import('../server/src/config/env.js');
+const { createViettelKkkntPdfAndXml } = await import('../server/test/fixtures/pdf-fixture-builder.js');
 
 await pool.query('TRUNCATE users CASCADE');
 const server = createProductApp().listen(0, '127.0.0.1');
@@ -33,52 +34,11 @@ const errors = [];
 const dir = '/tmp/smartbill-browser-check';
 await mkdir(dir, { recursive: true });
 
-const sampleXmlPath = `${dir}/sample-6001621201-C26THH28.xml`;
-const sampleXmlContent = `<?xml version="1.0" encoding="UTF-8"?>
-<HDon>
-  <DLHDon>
-    <TTChung>
-      <THDon>HÓA ĐƠN GIÁ TRỊ GIA TĂNG</THDon>
-      <KHMSHDon>1</KHMSHDon>
-      <KHHDon>C26THH</KHHDon>
-      <SHDon>00000028</SHDon>
-      <NLap>2026-08-06</NLap>
-      <DVTTe>VND</DVTTe>
-      <HTTToan>TM/CK</HTTToan>
-    </TTChung>
-    <NDHDon>
-      <NBan>
-        <MST>6001621201</MST>
-        <Ten>CÔNG TY TNHH XĂNG DẦU HẢI HÀ</Ten>
-        <DChi>Buôn Ea Bi, Xã Dlie Ya, Tỉnh Đắk Lắk, Việt Nam</DChi>
-      </NBan>
-      <NMua>
-        <MST>6001396732</MST>
-        <Ten>CÔNG TY TNHH NÔNG SẢN HỒNG QUỐC</Ten>
-        <DChi>Thôn Tân Quảng, Xã Dliê Ya, Tỉnh Đắk Lắk, Việt Nam</DChi>
-      </NMua>
-      <DSHHDVu>
-        <HHDVu>
-          <THHDVu>CÀ PHÊ NHÂN XÔ</THHDVu>
-          <DVTinh>KG</DVTinh>
-          <SLuong>43357</SLuong>
-          <DGia>98000</DGia>
-          <ThTien>4248986000</ThTien>
-          <TSuat>KKKNT</TSuat>
-          <TThue>0</TThue>
-        </HHDVu>
-      </DSHHDVu>
-      <TToan>
-        <TgTCThue>4248986000</TgTCThue>
-        <TgTThue>0</TgTThue>
-        <TgTTTBSo>4248986000</TgTTTBSo>
-        <TgTTTBChu>Bốn tỷ hai trăm bốn mươi tám triệu chín trăm tám mươi sáu nghìn đồng</TgTTTBChu>
-      </TToan>
-    </NDHDon>
-  </DLHDon>
-  <DSCKS><NBan><Signature xmlns="http://www.w3.org/2000/09/xmldsig#"/></NBan></DSCKS>
-</HDon>`;
-await writeFile(sampleXmlPath, sampleXmlContent, 'utf8');
+const fixture = createViettelKkkntPdfAndXml();
+const samplePdfPath = `${dir}/sample-0109990001-1C26TMA-28.pdf`;
+const sampleXmlPath = `${dir}/sample-0109990001-1C26TMA-28.xml`;
+await writeFile(samplePdfPath, fixture.pdf);
+await writeFile(sampleXmlPath, fixture.xml, 'utf8');
 
 try {
   browser = await chromium.launch({ headless: true });
@@ -112,14 +72,14 @@ try {
   await page.getByRole('button', { name: 'Xem XML', exact: true }).click();
   const xmlDialog = page.getByRole('dialog');
   await expect(xmlDialog).toBeVisible();
-  await expect(xmlDialog.getByText('CÀ PHÊ NHÂN XÔ')).toBeVisible();
+  await expect(xmlDialog.getByText('Hàng hóa nông sản mẫu')).toBeVisible();
   await xmlDialog.getByRole('button', { name: 'Đóng', exact: true }).click();
   await expect(xmlDialog).not.toBeVisible();
   await page.getByRole('button', { name: 'Xóa tệp XML đã chọn', exact: true }).click();
   await expect(page.getByText('Đã đọc XML', { exact: true })).toHaveCount(0);
 
   // Mở thử modal bill mua hàng tùy chọn và đóng vẫn tiếp tục tạo hồ sơ từ PDF
-  await page.getByRole('button', { name: 'Thêm bill mua hàng', exact: true }).click();
+  await page.getByRole('button', { name: 'Thêm bill mua hàng', exact: true }).last().click();
   const billModal = page.getByRole('dialog');
   await expect(billModal.getByText('Thông tin bill mua hàng')).toBeVisible();
   await billModal.getByRole('button', { name: 'Đóng', exact: true }).first().click();
@@ -128,14 +88,14 @@ try {
   // Tải PDF trực tiếp không cần XML và không cần bill -> tạo hồ sơ và trích xuất thành công
   await page
     .locator('input[aria-label="Tải lên tài liệu hóa đơn"]')
-    .setInputFiles('/home/vannguyen/Downloads/6001621201-C26THH28.pdf');
+    .setInputFiles(samplePdfPath);
   await page.waitForURL(/\/invoices\/[a-f0-9-]+/);
 
-  await expect(page.getByLabel('Mã số thuế', { exact: true }).first()).toHaveValue('6001621201', {
+  await expect(page.getByLabel('Mã số thuế', { exact: true }).first()).toHaveValue('0109990001', {
     timeout: 20000,
   });
   await expect(page.getByLabel('Tổng thanh toán', { exact: true })).toHaveValue('4248986000');
-  await expect(page.getByText('Chưa có nguồn đối chiếu', { exact: true }).first()).toBeVisible({
+  await expect(page.getByText('Chưa có tệp XML đối chiếu', { exact: true }).first()).toBeVisible({
     timeout: 20000,
   });
   await expect(page.getByRole('button', { name: 'Gửi xét duyệt', exact: true })).toBeEnabled();
@@ -157,27 +117,43 @@ try {
     timeout: 20000,
   });
   await page.getByRole('button', { name: 'XML tham chiếu', exact: true }).click();
-  await expect(page.getByText('CÀ PHÊ NHÂN XÔ')).toBeVisible();
+  await expect(page.getByText('Hàng hóa nông sản mẫu')).toBeVisible();
   await page.getByRole('button', { name: 'PDF gốc', exact: true }).click();
   await expect(page.locator('canvas')).toBeVisible();
 
   await page.screenshot({ path: dir + '/02-workspace.png', fullPage: true });
 
-  // Sửa trường gây sai lệch với XML -> tự đối chiếu lại Lệch PDF · XML và chặn Gửi xét duyệt
+  // Sửa trường gây sai lệch với XML -> tự đối chiếu lại Lệch PDF · XML, chặn Gửi xét duyệt, và tab Đối chiếu chỉ có 1 khối "Cần chú ý" không có bộ lọc thừa
   const buyerAddrInput = page.getByLabel('Địa chỉ', { exact: true }).last();
   const originalBuyerAddr = await buyerAddrInput.inputValue();
   await buyerAddrInput.fill('Địa chỉ khác để kiểm tra sai lệch XML');
   await page.getByRole('button', { name: 'Lưu và kiểm tra' }).click();
-  await expect(page.getByText(/Phiên bản PDF 2/)).toBeVisible();
   await expect(page.getByText('Lệch PDF · XML', { exact: true }).first()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Gửi xét duyệt', exact: true })).toBeDisabled();
 
+  await page.getByRole('button', { name: 'Xem sai lệch', exact: true }).click();
+  await expect(page.getByRole('heading', { name: /Cần chú ý/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Tất cả', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Sai lệch', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Thiếu / Chưa đọc', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Khớp', exact: true })).toHaveCount(0);
+
   // Khôi phục khớp XML -> Khớp PDF · XML và cho phép Gửi xét duyệt
+  await page.getByRole('button', { name: 'Dữ liệu', exact: true }).click();
   await buyerAddrInput.fill(originalBuyerAddr);
   await page.getByRole('button', { name: 'Lưu và kiểm tra' }).click();
-  await expect(page.getByText(/Phiên bản PDF 3/)).toBeVisible();
   await expect(page.getByText('Khớp PDF · XML', { exact: true }).first()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Gửi xét duyệt', exact: true })).toBeEnabled();
+
+  // Regression: mở modal Thêm bill mua hàng rồi đóng -> bấm Xem đối chiếu KHÔNG được tự mở lại modal bill
+  await page.getByRole('button', { name: 'Thêm bill mua hàng', exact: true }).first().click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Đóng', exact: true }).first().click();
+  await expect(page.getByRole('dialog')).not.toBeVisible();
+  await page.getByRole('button', { name: 'Dữ liệu', exact: true }).click();
+  await page.getByRole('button', { name: 'Xem đối chiếu', exact: true }).click();
+  await expect(page.getByText('Dữ liệu PDF khớp hoàn toàn với XML')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 
   // Kiểm tra đúng 3 tab: Dữ liệu, Đối chiếu, Cổng thuế (không còn Lịch sử)
   await expect(page.getByRole('button', { name: 'Lịch sử', exact: true })).toHaveCount(0);
@@ -185,25 +161,125 @@ try {
   await expect(page.getByRole('button', { name: /Đối chiếu/ })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Cổng thuế', exact: true })).toBeVisible();
 
-  // Tab Đối chiếu: xem bảng so sánh tự động, lọc và thêm bill tùy chọn qua modal
-  await page.getByRole('button', { name: /Đối chiếu/ }).click();
-  await expect(page.getByText('1. Đối chiếu tự động PDF & XML')).toBeVisible();
-  await page.getByRole('button', { name: 'Sai lệch', exact: true }).click();
-  await page.getByRole('button', { name: 'Tất cả', exact: true }).click();
-  await page.getByRole('button', { name: 'Thêm bill mua hàng', exact: true }).click();
+  // Tab Đối chiếu: tóm tắt thành công gọn, xem các mục đã khớp và thêm bill tùy chọn qua modal
+  await page.getByRole('button', { name: /Xem chi tiết/ }).click();
+  await expect(page.getByRole('button', { name: 'Thu gọn các mục đã khớp', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Thêm bill mua hàng', exact: true }).last().click();
   const wsBillModal = page.getByRole('dialog');
-  await wsBillModal.getByPlaceholder('10 hoặc 13 chữ số, ví dụ 6001621201').fill('6001621201');
-  await wsBillModal.getByLabel('Bill dòng 1 tên hàng hóa').fill('Cà phê nhân xô');
+  await wsBillModal.getByPlaceholder('10 hoặc 13 chữ số, ví dụ 6001621201').fill('0109990001');
+  await wsBillModal.getByLabel('Bill dòng 1 tên hàng hóa').fill('Hàng hóa nông sản mẫu');
   await wsBillModal.getByLabel('Bill dòng 1 số lượng').fill('43357');
   await wsBillModal.getByLabel('Bill dòng 1 đơn giá').fill('98000');
   await wsBillModal.getByRole('button', { name: 'Lưu bill mua hàng', exact: true }).click();
   await expect(wsBillModal).not.toBeVisible();
   await expect(page.getByText('Khớp số tiền', { exact: true }).first()).toBeVisible();
 
-  // Tab Cổng thuế: có mục SmartBill Connector + ghi nhận thủ công
+  // Đồng bộ kết quả Connector (Cổng thuế) -> kiểm tra thẻ gọn, modal chi tiết, đồng bộ chữ ký XML preview và lịch sử
+  const invoiceId = page.url().split('/').pop();
+  const sessionInfo = await page.evaluate(async (invId) => {
+    const r = await fetch(`/api/invoices/${invId}/connector-sessions`, { method: 'POST' });
+    return r.json();
+  }, invoiceId);
+  const subRes = await fetch(`${base}/api/connector/submissions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: 'moz-extension://smartbill-browser-test',
+    },
+    body: JSON.stringify({
+      token: sessionInfo.token,
+      payload: {
+        capturedAt: new Date().toISOString(),
+        fingerprint: 'browser-e2e-portal-1',
+        page: {
+          url: 'https://hoadondientu.gdt.gov.vn/',
+          title: 'Tra cứu hóa đơn',
+          verificationTimestampText: '29/11/2026 09:00:00',
+        },
+        xmlSupplied: {
+          sellerTaxCode: '0109990001',
+          invoiceSymbol: 'C26TMA',
+          invoiceNumber: '00000028',
+          totalAmountText: '4.248.986.000',
+        },
+        portalReturned: {
+          totalAmountText: null,
+          issueDateText: '06/08/2026',
+          signDateText: '06/08/2026',
+          issuanceAndCodeStatus: 'Hóa đơn đã được cấp mã của cơ quan thuế.',
+          sellerTaxpayer: {
+            taxCode: '0109990001',
+            name: 'CÔNG TY TNHH NÔNG SẢN MẪU A',
+            address: 'Khu công nghiệp Mẫu',
+            activityStatus: 'NNT đang hoạt động',
+          },
+          digitalSignatures: {
+            available: true,
+            crlValid: true,
+            crlStatusText: 'Chứng thư số hợp lệ tại thời điểm ký.',
+            seller: {
+              subject: 'CÔNG TY TNHH NÔNG SẢN MẪU A',
+              issuer: 'VIETTEL-CA',
+              statusValid: true,
+              statusMessage: 'Thông tin chữ ký số hợp lệ.',
+            },
+          },
+        },
+      },
+    }),
+  });
+  if (!subRes.ok) {
+    throw new Error('Gửi kết quả Connector E2E thất bại: ' + (await subRes.text()));
+  }
+
+  await page.reload();
   await page.getByRole('button', { name: 'Cổng thuế', exact: true }).click();
-  await expect(page.getByText('1. Kiểm tra XML qua SmartBill Connector')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Kiểm tra trên Cổng thuế', exact: true })).toBeEnabled();
+  await expect(page.getByText('4.248.986.000 ₫').first()).toBeVisible();
+  await expect(page.getByText(/Đối chiếu tự động XML – Cổng thuế/)).toBeVisible();
+  await expect(page.getByText(/6 trường khớp · 4 trường chưa đủ thông tin/)).toBeVisible();
+  await expect(page.getByText(/sai lệch giữa tệp XML và Cổng thuế/)).toHaveCount(0);
+  await expect(page.getByText('Khớp một phần')).toHaveCount(0);
+  await expect(page.getByText('Chưa xác nhận độc lập')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Xem chi tiết', exact: true }).click();
+  const portalModal = page.getByRole('dialog');
+  await expect(portalModal.getByText('Thông tin hóa đơn từ trang Cổng thuế')).toBeVisible();
+  await expect(portalModal.getByText('Đối chiếu tự động XML – Cổng thuế')).toBeVisible();
+  await expect(portalModal.getByText('Khớp', { exact: true }).first()).toBeVisible();
+  await expect(portalModal.getByText('Chưa đủ thông tin', { exact: true }).first()).toBeVisible();
+  await expect(portalModal.getByText('Khớp một phần')).toHaveCount(0);
+  await expect(portalModal.getByText('Chưa xác nhận độc lập')).toHaveCount(0);
+  await expect(portalModal.getByText('Thông tin từ tệp XML tải lên')).toHaveCount(0);
+  await expect(portalModal.getByText('Thông tin kỹ thuật & lưu ý')).toHaveCount(0);
+  await portalModal.getByRole('button', { name: 'Đóng', exact: true }).click();
+  await expect(portalModal).not.toBeVisible();
+
+  await page.getByRole('button', { name: 'XML tham chiếu', exact: true }).click();
+  const xmlPreview = page.getByRole('region', { name: 'Bản xem hóa đơn từ XML' });
+  await expect(xmlPreview.getByText('Chưa xác minh chữ ký số XML')).toHaveCount(0);
+  await expect(xmlPreview.getByText('Thông tin chữ ký số hợp lệ.')).toBeVisible();
+  await expect(xmlPreview.getByText(/Ngày ký: 06\/08\/2026/)).toBeVisible();
+
+  // Thay thế XML -> kết quả Cổng thuế và chữ ký số cho XML cũ bị vô hiệu hóa
+  const replacedXmlPath = `${dir}/sample-replaced-v2.xml`;
+  await writeFile(replacedXmlPath, fixture.xml + '\n<!-- v2 -->', 'utf8');
+  await page.getByRole('button', { name: /Đối chiếu/ }).click();
+  await page.locator('input[aria-label="Cập nhật tệp XML tham chiếu"]').setInputFiles(replacedXmlPath);
+  await expect(page.getByText('Khớp PDF · XML', { exact: true }).first()).toBeVisible({
+    timeout: 15000,
+  });
+  await expect(
+    xmlPreview.getByText('Tệp XML đã được thay thế — cần kiểm tra lại trên Cổng thuế.'),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Cổng thuế', exact: true }).click();
+  await expect(page.getByText(/Tệp XML đã được thay thế\./)).toBeVisible();
+  await page.getByRole('button', { name: 'PDF gốc', exact: true }).click();
+
+  await page.getByRole('button', { name: /Công cụ bổ sung/ }).click();
+  await expect(page.getByText(/Hóa đơn hợp lệ theo kết quả từ Cổng thuế/)).toBeVisible();
+  await expect(page.getByText(/\b(DOM|API|backend|extension_dom)\b/i)).toHaveCount(0);
+
+  // Ghi nhận bổ sung thủ công trước khi gửi xét duyệt
   await page.getByRole('button', { name: 'Ghi nhận kết quả', exact: true }).click();
   const modal = page.getByRole('dialog');
   await modal.locator('select').selectOption('UNAVAILABLE');
@@ -227,13 +303,13 @@ try {
   await expect(page.getByText('Chấp nhận nội bộ', { exact: true }).first()).toBeVisible();
 
   await page.getByRole('link', { name: 'Hồ sơ hóa đơn', exact: true }).click();
-  await expect(page.getByText('1C26THH · 28', { exact: true })).toBeVisible();
+  await expect(page.getByText('1C26TMA · 28', { exact: true })).toBeVisible();
   await page.screenshot({ path: dir + '/03-invoices.png', fullPage: true });
 
   await page.getByRole('link', { name: 'Lịch sử hoạt động', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Lịch sử xử lý theo hồ sơ' })).toBeVisible();
   await expect(page.locator('tbody tr')).toHaveCount(1);
-  await expect(page.getByText('1C26THH · 28', { exact: true })).toBeVisible();
+  await expect(page.getByText('1C26TMA · 28', { exact: true })).toBeVisible();
   await expect(page.getByText('Chấp nhận nội bộ', { exact: true }).first()).toBeVisible();
   await expect(page.locator('tbody tr').first().locator('a[href^="/invoices/"]')).toHaveCount(1);
 

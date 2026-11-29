@@ -8,10 +8,12 @@ export class AppError extends Error {
 }
 const string = (value) => (typeof value === 'string' ? value.trim() : '');
 export function validateInput(kind, body) {
-  // check MST
+  // check MST / CCCD
   const taxCode = string(body.taxCode);
-  if (!/^\d{10}(?:-?\d{3})?$/.test(taxCode))
-    throw new AppError('MST phải có 10 chữ số hoặc MST chi nhánh 13 chữ số (có thể có dấu -).');
+  if (!/^(?:\d{10}(?:-?\d{3})?|\d{12})$/.test(taxCode))
+    throw new AppError(
+      'MST/CCCD phải có 10, 12 hoặc 13 chữ số (có thể có dấu - với chi nhánh).',
+    );
   // check CAPTCHA
   const captcha = string(body.captcha);
   if (!/^[a-zA-Z0-9]{1,20}$/.test(captcha))
@@ -23,7 +25,7 @@ export function validateInput(kind, body) {
   if (kind === 'invoice') {
     const symbol = string(body.symbol)
       .toUpperCase()
-      .replace(/^1(?=[CK])/, '');
+      .replace(/^[1-6](?=[CK])/, '');
     if (!/^[CK][A-Z0-9]{5}$/.test(symbol))
       throw new AppError(
         'Ký hiệu cần 6 ký tự, ví dụ C26THH. Bản thử hỗ trợ hóa đơn GTGT mẫu số 1.',

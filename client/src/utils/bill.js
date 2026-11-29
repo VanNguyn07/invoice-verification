@@ -160,8 +160,8 @@ export function validateBillForm(bill) {
     fieldErrors.sellerTaxCode = msg;
   }
 
-  if (sellerTaxCode && !/^\d{10}(?:-?\d{3})?$/.test(sellerTaxCode)) {
-    fieldErrors.sellerTaxCode = 'MST bên bán cần 10 chữ số hoặc MST chi nhánh 13 chữ số.';
+  if (sellerTaxCode && !/^(?:\d{10}(?:-?\d{3})?|\d{12})$/.test(sellerTaxCode)) {
+    fieldErrors.sellerTaxCode = 'MST/CCCD bên bán cần 10, 12 chữ số hoặc MST chi nhánh 13 chữ số.';
   }
 
   const rawItems = Array.isArray(bill?.items) ? bill.items : [];
@@ -282,29 +282,31 @@ export const xmlReconciliationMeta = {
   MATCHED: {
     label: 'Khớp PDF · XML',
     tone: 'matched',
-    description: 'Dữ liệu trích xuất từ PDF khớp với tệp XML tham chiếu.',
+    description: 'Thông tin trên PDF khớp với tệp XML.',
   },
   MISMATCHED: {
     label: 'Lệch PDF · XML',
     tone: 'mismatched',
-    description: 'Phát hiện sai lệch giữa dữ liệu PDF và tệp XML tham chiếu. Cần kiểm tra hoặc cập nhật trước khi xét duyệt.',
+    description: 'Có thông tin sai lệch giữa PDF và XML.',
   },
   INSUFFICIENT_DATA: {
     label: 'Thiếu dữ liệu PDF/XML',
     tone: 'insufficient',
-    description: 'Một số trường cốt lõi giữa PDF và XML còn thiếu hoặc chưa đọc được.',
+    description: 'Một số thông tin cần đối chiếu còn thiếu.',
   },
   PENDING: {
-    label: 'Chờ đối chiếu XML',
+    label: 'Đang đối chiếu',
     tone: 'pending',
-    description: 'Hệ thống đang trích xuất PDF để tự động đối chiếu với XML.',
+    description: 'Đang đọc hóa đơn để đối chiếu với XML.',
   },
 };
 
 export const xmlFieldStatusMeta = {
   matched: { label: 'Khớp' },
   mismatched: { label: 'Sai lệch' },
-  missing: { label: 'Thiếu dữ liệu' },
-  unreadable: { label: 'Không đọc được' },
+  missing: { label: 'Thiếu' },
+  insufficient_data: { label: 'Chưa đủ thông tin' },
+  unreadable: { label: 'Chưa đọc được' },
+  unavailable: { label: 'Chưa đủ thông tin' },
   not_applicable: { label: 'Không áp dụng' },
 };

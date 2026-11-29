@@ -1,7 +1,7 @@
 // Chẩn đoán kết nối nguồn thuế, hỗ trợ tìm nguyên nhân khi kết nối bên ngoài gặp vấn đề
 import { lookup } from 'node:dns/promises';
 import { getDefaultResultOrder } from 'node:dns';
-import { createUpstreamClient, URLS } from './providers.js';
+import { createUpstreamClient, loadTrustedCaCertificates, URLS } from './providers.js';
 console.log(
   'Node:',
   process.version,
@@ -22,6 +22,8 @@ for (const key of [
   'NODE_EXTRA_CA_CERTS',
 ])
   console.log(key, process.env[key] ? 'đang được đặt' : 'không đặt');
+const { loadedFiles } = loadTrustedCaCertificates();
+console.log('CA trung gian đã nạp cho HTTPS agent:', loadedFiles.length ? loadedFiles.join(', ') : 'không có');
 console.log('Không in giá trị proxy, cookie, CAPTCHA, key hoặc nội dung HTML. Không tắt TLS.');
 await Promise.all(
   [

@@ -1,16 +1,25 @@
-import { readFile, mkdir } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import Decimal from 'decimal.js';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
-import { config } from '../config/env.js';
-import { parseLocalNumber } from './invoice-data.service.js';
+import { config, root } from '../config/env.js';
+import { detectInvoiceType } from './invoice-data.service.js';
 import { AppError } from '../lib/errors.js';
-const fold = (s) =>
-  s
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/đ/g, 'd')
-    .replace(/Đ/g, 'D');
+import { fold, detectNumberStyle, buildLayoutLines } from './pdf-extraction/layout.js';
+import { segmentDocument } from './pdf-extraction/sections.js';
+import {
+  extractTemplateAndSymbol,
+  extractInvoiceNumber,
+  extractInvoiceDate,
+  extractSellerFields,
+  extractBuyerFields,
+  extractPaymentAndTotals,
+} from './pdf-extraction/fields.js';
+import { extractItemsFromLayout, extractItemsFromText } from './pdf-extraction/table.js';
+import { evaluateExtractionConfidence } from './pdf-extraction/confidence.js';
+
 const empty = () => ({
+  invoiceType: '',
   sellerTaxCode: '',
   sellerName: '',
   sellerAddress: '',
@@ -23,84 +32,84 @@ const empty = () => ({
   paymentMethod: '',
   currency: 'VND',
   subtotal: '',
+  discountAmount: '',
   taxRate: '',
   taxAmount: '',
   total: '',
   items: [],
 });
-export function extractText(text) {
-  const data = empty(),
-    lines = text
-      .split(/\r?\n/)
-      .map((x) => x.trim())
-      .filter(Boolean),
-    plain = fold(text);
-  const taxes = [
-    ...plain.matchAll(
-      /(?:Ma\s*so\s*thue|Tax\s*code)\s*(?:\([^)]*\))?\s*[:：]\s*(\d{10}(?:-?\d{3})?)/gi,
-    ),
-  ];
-  data.sellerTaxCode = taxes[0]?.[1] || '';
-  data.buyerTaxCode = taxes[1]?.[1] || '';
-  const buyerStart = lines.findIndex((l) =>
-    /ho ten nguoi mua|ten don vi:|ten don vi\s*\(/i.test(fold(l)),
-  );
-  const sellerEnd = buyerStart >= 0 ? buyerStart : Math.min(lines.length, 14);
-  const sellerLines = lines.slice(0, sellerEnd),
-    buyerLines = lines.slice(sellerEnd);
-  const getAfter = (arr, re) => {
-    const l = arr.find((x) => re.test(fold(x)));
-    return l ? l.slice(l.indexOf(':') + 1).trim() : '';
-  };
-  data.sellerName =
-    getAfter(sellerLines, /don vi (?:ban hang|ban)|(?:issued)\)/i) ||
-    sellerLines.find((x) => /cong ty|doanh nghiep|ho kinh doanh/i.test(fold(x))) ||
-    '';
-  data.sellerName = data.sellerName.replace(/^.*?:\s*/, '');
-  data.buyerName = getAfter(buyerLines, /ten don vi|company name/i);
-  data.sellerAddress = getAfter(sellerLines, /dia chi|address/i);
-  data.buyerAddress = getAfter(buyerLines, /dia chi|address/i);
-  const sym = plain.match(/Ky hieu\s*(?:\([^)]*\))?\s*:\s*(1?[CK][A-Z0-9]{5})/i);
-  data.symbol = sym?.[1]?.toUpperCase() || '';
-  data.number = plain.match(/(?:^|\s)So\s*(?:\([^)]*\))?\s*:\s*(\d{1,8})/im)?.[1] || '';
-  const dt =
-    plain.match(
-      /Ngay\s*(?:\([^)]*\))?\s*(\d{1,2})\s*thang\s*(?:\([^)]*\))?\s*(\d{1,2})\s*nam\s*(?:\([^)]*\))?\s*(\d{4})/i,
-    ) || plain.match(/Ngay\s*:?\s*(\d{1,2})[/-](\d{1,2})[/-](\d{4})/i);
-  if (dt) data.date = `${dt[3]}-${dt[2].padStart(2, '0')}-${dt[1].padStart(2, '0')}`;
-  const lastNumber = (l) => [...l.matchAll(/\d[\d.,]*/g)].at(-1)?.[0] || '';
-  const totalLine = lines.find((l) => /tong(?: cong)?\s*(?:tien)?\s*thanh toan/i.test(fold(l)));
-  const subtotalLine = lines.find((l) => /cong tien hang|total amount/i.test(fold(l)));
-  const taxLine = lines.find((l) => /tien thue (?:GTGT|VAT)|VAT Amount/i.test(fold(l)));
-  data.total = parseLocalNumber(lastNumber(totalLine || ''));
-  data.subtotal = parseLocalNumber(lastNumber(subtotalLine || ''));
-  data.taxAmount = parseLocalNumber(lastNumber(taxLine || ''));
-  const rate = plain.match(
-    /Thue suat(?:\s*GTGT)?\s*(?:\([^)]*\))?\s*:\s*(KKKNT|KCT|\d+(?:[.,]\d+)?\s*%)/i,
-  );
-  data.taxRate = rate ? rate[1].replace('%', '').trim().toUpperCase() : '';
-  if (['KKKNT', 'KCT'].includes(data.taxRate) && !data.taxAmount) data.taxAmount = '0';
-  data.paymentMethod = getAfter(lines, /hinh thuc thanh toan|payment method/i).split(
-    /\s{2,}(?:Số tài khoản|Account No)/i,
-  )[0];
-  for (const l of lines) {
-    const match = l.match(
-      /^(\d{1,3})\s+(.+?)\s+([A-Za-zÀ-ỹ]{1,10})\s+([\d.,]+)\s+([\d.,]+)\s+([\d.,]+)\s*$/u,
-    );
-    if (match)
-      data.items.push({
-        position: data.items.length + 1,
-        description: match[2].trim(),
-        unit: match[3],
-        quantity: parseLocalNumber(match[4]),
-        unitPrice: parseLocalNumber(match[5]),
-        amount: parseLocalNumber(match[6]),
-        taxRate: data.taxRate,
-        taxAmount: '',
-      });
+
+export function extractText(text, options = {}) {
+  const data = empty();
+  const allLines = String(text || '')
+    .split(/\r?\n/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+  const numberStyle = detectNumberStyle(text);
+  const { bodyLines, preTableLines, postTableLines, sellerLines, buyerLines } =
+    segmentDocument(allLines);
+
+  const { symbol } = extractTemplateAndSymbol(preTableLines.length ? preTableLines : bodyLines);
+  data.symbol = symbol;
+  data.number = extractInvoiceNumber(preTableLines.length ? preTableLines : bodyLines);
+  data.date = extractInvoiceDate(preTableLines, bodyLines, allLines);
+
+  const seller = extractSellerFields(sellerLines, allLines);
+  const buyer = extractBuyerFields(buyerLines);
+  data.sellerTaxCode = seller.sellerTaxCode;
+  data.sellerName = seller.sellerName;
+  data.sellerAddress = seller.sellerAddress;
+  data.buyerTaxCode = buyer.buyerTaxCode;
+  data.buyerName = buyer.buyerName;
+  data.buyerAddress = buyer.buyerAddress;
+
+  // Fallback for unstructured compact text where buyer header was absent
+  if (!data.sellerTaxCode) {
+    const plainBody = fold(bodyLines.join('\n'));
+    const fallbackTaxes = [
+      ...plainBody.matchAll(
+        /(?:Ma\s*so\s*thue|MST|Can\s*cuoc\s*cong\s*dan|CCCD|Tax\s*code)\s*(?:\([^)]*\))?\s*[:：]\s*([0-9][0-9\s-]{8,19}[0-9])/gi,
+      ),
+    ]
+      .map((m) => m[1].replace(/\s+/g, ''))
+      .filter((v) => /^(?:\d{10}(?:-?\d{3})?|\d{12})$/.test(v));
+    data.sellerTaxCode = fallbackTaxes[0] || '';
+    if (!data.buyerTaxCode && fallbackTaxes[1]) data.buyerTaxCode = fallbackTaxes[1];
   }
+
+  const paymentTotals = extractPaymentAndTotals(preTableLines, postTableLines, bodyLines, numberStyle);
+  data.paymentMethod = paymentTotals.paymentMethod;
+  data.currency = paymentTotals.currency;
+  data.taxRate = paymentTotals.taxRate;
+  data.subtotal = paymentTotals.subtotal;
+  data.discountAmount = paymentTotals.discountAmount;
+  data.taxAmount = paymentTotals.taxAmount;
+  data.total = paymentTotals.total;
+
+  const typeInfo = detectInvoiceType(data, bodyLines.join('\n'));
+  data.invoiceType = typeInfo.type;
+
+  if (!typeInfo.isSales && ['KKKNT', 'KCT', '0'].includes(data.taxRate) && !data.taxAmount) {
+    data.taxAmount = '0';
+  }
+
+  const layoutItems = Array.isArray(options.layoutPagesRows)
+    ? extractItemsFromLayout(options.layoutPagesRows, data.taxRate, numberStyle)
+    : [];
+  data.items = layoutItems.length
+    ? layoutItems
+    : extractItemsFromText(bodyLines, data.taxRate, numberStyle);
+
+  const distinctRates = [...new Set(data.items.map((x) => x.taxRate).filter(Boolean))];
+  if (!data.taxRate && distinctRates.length === 1) {
+    data.taxRate = distinctRates[0];
+  } else if (distinctRates.length > 1) {
+    data.taxRate = 'MIXED';
+  }
+
   return data;
 }
+
 export function extractXML(text) {
   if (/<!DOCTYPE|<!ENTITY/i.test(text) || XMLValidator.validate(text) !== true)
     throw new AppError(
@@ -136,6 +145,16 @@ export function extractXML(text) {
     data = empty();
   const xmlText = (v, maxLength = 200) => (typeof v === 'string' ? v.slice(0, maxLength) : '');
   const xmlNum = (v) => (typeof v === 'string' && /^\d+(?:\.\d+)?$/.test(v) ? v : '');
+  const positiveXmlNum = (v) => {
+    const s = xmlNum(v);
+    if (!s) return '';
+    try {
+      return new Decimal(s).gt(0) ? s : '';
+    } catch {
+      return '';
+    }
+  };
+
   Object.assign(data, {
     sellerTaxCode: n.NBan?.MST || '',
     sellerName: n.NBan?.Ten || '',
@@ -169,18 +188,32 @@ export function extractXML(text) {
   const mccqt = find(tree, 'MCCQT');
   const taxAuthorityCode = typeof mccqt === 'string' ? mccqt.slice(0, 64) : '';
   const itemDiscountSum = items.reduce((acc, it) => {
-    const val = xmlNum(it?.STCKhau);
+    const val = positiveXmlNum(it?.STCKhau);
     return val ? acc + Number(val) : acc;
   }, 0);
   const discountAmount =
-    xmlNum(p.TTCKTMai) || xmlNum(p.TTCK) || (itemDiscountSum > 0 ? String(itemDiscountSum) : '');
+    positiveXmlNum(p.TTCKTMai) ||
+    positiveXmlNum(p.TTCK) ||
+    (itemDiscountSum > 0 ? String(itemDiscountSum) : '');
+  data.discountAmount = discountAmount;
   const feeList = p.DSLPhi?.LPhi ? (Array.isArray(p.DSLPhi.LPhi) ? p.DSLPhi.LPhi : [p.DSLPhi.LPhi]) : [];
   const itemFeeSum = feeList.reduce((acc, fee) => {
-    const val = xmlNum(fee?.TPhi);
+    const val = positiveXmlNum(fee?.TPhi);
     return val ? acc + Number(val) : acc;
   }, 0);
-  const feeAmount = xmlNum(p.TTPhi) || xmlNum(p.TPhi) || (itemFeeSum > 0 ? String(itemFeeSum) : '');
+  const feeAmount =
+    positiveXmlNum(p.TTPhi) || positiveXmlNum(p.TPhi) || (itemFeeSum > 0 ? String(itemFeeSum) : '');
   const hasSignatureNode = /<(?:[a-z0-9_]+:)?Signature\b/i.test(text);
+
+  data.invoiceType = detectInvoiceType(
+    {
+      ...data,
+      symbol: t.KHMSHDon ? `${String(t.KHMSHDon).trim()}${data.symbol}` : data.symbol,
+      invoiceTitle: xmlText(t.THDon, 200),
+    },
+    `${xmlText(t.THDon, 200)} ${taxAuthorityCode}`,
+  ).type;
+
   return {
     data,
     metadata: {
@@ -207,13 +240,14 @@ export function extractXML(text) {
     },
   };
 }
+
 async function ocrImage(bytes) {
   const { createWorker } = await import('tesseract.js');
-  const langPath = resolve(config.storage, 'ocr-models');
+  const baseStorage = process.env.STORAGE_DIR ? resolve(root, process.env.STORAGE_DIR) : config.storage;
+  const langPath = resolve(baseStorage, 'ocr-models');
   const { access } = await import('node:fs/promises');
   try {
     for (const lang of config.ocrLang.split('+'))
-      // config.ocrLang là ngôn ngữ nhận dạng mặc định là 'vie+eng', có thể mở rộng thêm các ngôn ngữ khác.
       await access(resolve(langPath, lang + '.traineddata.gz'));
   } catch {
     throw new AppError(
@@ -223,31 +257,91 @@ async function ocrImage(bytes) {
     );
   }
   const worker = await createWorker(config.ocrLang, 1, {
-    // Khởi tạo bộ máy OCR Tesseract.js
-    langPath, //Thư mục chứa dữ liệu ngôn ngữ
+    langPath,
     cachePath: langPath,
     logger: () => {},
   });
   try {
-    const { data } = await worker.recognize(bytes); // thực hiện nhận dạng chữ trong ảnh
+    const { data } = await worker.recognize(bytes);
     return { text: data.text, confidence: data.confidence };
   } finally {
     await worker.terminate();
   }
 }
-export async function extractDocument(path, mime) {
+
+async function renderPagePng(page, { scale = 2.0, region = 'full' } = {}) {
+  const { createCanvas } = await import('@napi-rs/canvas');
+  let viewport = page.getViewport({ scale });
+  if (viewport.width * viewport.height > 24_000_000) {
+    const ratio = Math.sqrt(24_000_000 / (viewport.width * viewport.height));
+    viewport = page.getViewport({ scale: Math.max(1.0, scale * ratio) });
+  }
+  const fullW = Math.ceil(viewport.width);
+  const fullH = Math.ceil(viewport.height);
+  if (fullW * fullH > 24_000_000) {
+    throw new AppError('Trang PDF quá lớn để OCR.', 'PDF_DIMENSIONS');
+  }
+  const fullCanvas = createCanvas(fullW, fullH);
+  await page.render({ canvasContext: fullCanvas.getContext('2d'), viewport }).promise;
+
+  if (region === 'full') return fullCanvas.toBuffer('image/png');
+  const cropH = Math.max(1, Math.ceil(fullH * 0.52));
+  const yStart = region === 'bottom' ? Math.max(0, fullH - cropH) : 0;
+  const cropCanvas = createCanvas(fullW, cropH);
+  cropCanvas
+    .getContext('2d')
+    .drawImage(fullCanvas, 0, yStart, fullW, cropH, 0, 0, fullW, cropH);
+  return cropCanvas.toBuffer('image/png');
+}
+
+function mergeMissingFromOcr(primary, ocrData) {
+  const filledFields = [];
+  const mergeKeys = [
+    'sellerTaxCode',
+    'sellerName',
+    'sellerAddress',
+    'buyerTaxCode',
+    'buyerName',
+    'buyerAddress',
+    'symbol',
+    'number',
+    'date',
+    'paymentMethod',
+    'subtotal',
+    'discountAmount',
+    'taxRate',
+    'taxAmount',
+    'total',
+  ];
+  for (const key of mergeKeys) {
+    if (!primary[key] && ocrData[key]) {
+      primary[key] = ocrData[key];
+      filledFields.push(key);
+    }
+  }
+  if (!primary.items.length && ocrData.items.length) {
+    primary.items = ocrData.items;
+    filledFields.push('items');
+  }
+  return filledFields;
+}
+
+export async function extractDocument(path, mime, options = {}) {
+  const runOcr = typeof options.ocrFn === 'function' ? options.ocrFn : ocrImage;
   const buffer = await readFile(path);
   if (mime === 'application/xml') {
     const raw = buffer.toString('utf8');
     return { ...extractXML(raw), rawText: raw, method: 'xml' };
   }
   if (mime.startsWith('image/')) {
-    const result = await ocrImage(buffer);
+    const result = await runOcr(buffer);
+    const data = extractText(result.text);
     return {
-      data: extractText(result.text),
+      data,
       rawText: result.text,
       method: 'ocr',
       metadata: {
+        invoiceType: data.invoiceType,
         confidence: result.confidence,
         notes: ['OCR có thể nhận dạng sai; cần kiểm tra với tài liệu gốc.'],
       },
@@ -267,61 +361,101 @@ export async function extractDocument(path, mime) {
         `PDF vượt quá ${config.maxPages} trang. Hãy tách tài liệu trước khi tải.`,
         'PDF_PAGE_LIMIT',
       );
-    const texts = [],
-      methods = [];
+    const texts = [];
+    const methods = [];
+    const layoutPagesRows = [];
+
     for (let i = 1; i <= doc.numPages; i++) {
-      const page = await doc.getPage(i),
-        content = await page.getTextContent();
+      const page = await doc.getPage(i);
+      const content = await page.getTextContent();
       const items = content.items.filter((x) => x.str?.trim() && Math.abs(x.transform[1]) < 1);
       if (items.reduce((n, x) => n + x.str.length, 0) >= 80) {
-        const lines = [];
-        for (const it of items.sort(
-          (a, b) => b.transform[5] - a.transform[5] || a.transform[4] - b.transform[4],
-        )) {
-          let l = lines.find((x) => Math.abs(x.y - it.transform[5]) < 3);
-          if (!l) {
-            l = { y: it.transform[5], items: [] };
-            lines.push(l);
-          }
-          l.items.push(it);
-        }
-        texts.push(
-          lines
-            .sort((a, b) => b.y - a.y)
-            .map((l) =>
-              l.items
-                .sort((a, b) => a.transform[4] - b.transform[4])
-                .map((x) => x.str)
-                .join('  '),
-            )
-            .join('\n'),
-        );
+        const rows = buildLayoutLines(items);
+        layoutPagesRows.push(rows);
+        texts.push(rows.map((r) => r.text).join('\n'));
         methods.push('pdf_text');
       } else {
-        const { createCanvas } = await import('@napi-rs/canvas');
-        const viewport = page.getViewport({ scale: 1.8 });
-        if (viewport.width * viewport.height > 24_000_000)
-          throw new AppError('Trang PDF quá lớn để OCR.', 'PDF_DIMENSIONS');
-        const canvas = createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
-        await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-        const result = await ocrImage(canvas.toBuffer('image/png'));
+        const png = await renderPagePng(page, { scale: 1.8, region: 'full' });
+        const result = await runOcr(png);
         texts.push(result.text);
         methods.push('ocr');
       }
     }
-    const rawText = texts.join('\n');
-    return {
-      data: extractText(rawText),
-      rawText,
-      method: methods.every((x) => x === 'pdf_text')
-        ? 'pdf_text'
+
+    let rawText = texts.join('\n');
+    const data = extractText(rawText, { layoutPagesRows });
+
+    // Confidence-based targeted OCR fallback when pdf_text pages miss critical fields or items
+    const confidence = evaluateExtractionConfidence(data, methods);
+    const { missingCritical, shouldFallbackOcr } = confidence;
+
+    let ocrFallbackUsed = false;
+    let ocrFallbackFields = [];
+    const notes = ['Dữ liệu trích xuất cần được người dùng đối chiếu với bản gốc.'];
+
+    if (shouldFallbackOcr) {
+      try {
+        const missingOnlyTotals =
+          !data.total && ['sellerTaxCode', 'symbol', 'number', 'date'].every((k) => Boolean(data[k]));
+        const missingOnlyHeader = Boolean(data.total) && data.items.length > 0 && missingCritical.length > 0;
+        const targets = [];
+
+        if (missingOnlyTotals) {
+          targets.push({ pageNum: doc.numPages, region: 'bottom' });
+        } else if (missingOnlyHeader) {
+          targets.push({ pageNum: 1, region: 'top' });
+        } else {
+          targets.push({ pageNum: 1, region: 'full' });
+          if (doc.numPages > 1 && !data.total) {
+            targets.push({ pageNum: doc.numPages, region: 'bottom' });
+          }
+        }
+
+        const ocrTexts = [];
+        for (const t of targets) {
+          const page = await doc.getPage(t.pageNum);
+          const png = await renderPagePng(page, { scale: 2.0, region: t.region });
+          const ocrRes = await runOcr(png);
+          if (ocrRes.text?.trim()) ocrTexts.push(ocrRes.text);
+        }
+
+        if (ocrTexts.length) {
+          const ocrJoined = ocrTexts.join('\n');
+          const ocrData = extractText(ocrJoined);
+          ocrFallbackFields = mergeMissingFromOcr(data, ocrData);
+          if (ocrFallbackFields.length) {
+            ocrFallbackUsed = true;
+            rawText = `${rawText}\n[OCR_FALLBACK]\n${ocrJoined}`.trim();
+            notes.push(`Đã bổ sung trường còn thiếu bằng OCR có mục tiêu (${ocrFallbackFields.join(', ')}).`);
+          }
+        }
+      } catch (e) {
+        if (e instanceof AppError && e.code === 'OCR_NOT_CONFIGURED') {
+          notes.push('Chưa cấu hình dữ liệu OCR nên chưa thể chạy OCR bổ sung.');
+        } else {
+          notes.push('OCR bổ sung gặp lỗi; giữ nguyên dữ liệu trích xuất văn bản.');
+        }
+      }
+    }
+
+    const effectiveMethod =
+      ocrFallbackUsed || (methods.includes('pdf_text') && methods.includes('ocr'))
+        ? 'mixed'
         : methods.every((x) => x === 'ocr')
           ? 'ocr'
-          : 'mixed',
+          : 'pdf_text';
+
+    return {
+      data,
+      rawText,
+      method: effectiveMethod,
       metadata: {
+        invoiceType: data.invoiceType,
         pageCount: doc.numPages,
         pageMethods: methods,
-        notes: ['Dữ liệu trích xuất cần được người dùng đối chiếu với bản gốc.'],
+        ocrFallbackUsed,
+        ocrFallbackFields,
+        notes,
       },
     };
   } finally {

@@ -1,3 +1,4 @@
+import { useEffect, useId } from 'react';
 import { LoaderCircle, AlertCircle, ArrowUpRight, CheckCircle2, X } from 'lucide-react';
 export const money = (v) =>
   v == null || v === ''
@@ -41,7 +42,9 @@ export function Badge({ state, children }) {
     matched: 'bg-emerald-50 text-emerald-800',
     mismatched: 'bg-red-50 text-red-700',
     missing: 'bg-amber-50 text-amber-800',
+    insufficient_data: 'bg-slate-100 text-slate-600',
     unreadable: 'bg-slate-100 text-slate-600',
+    unavailable: 'bg-slate-100 text-slate-600',
     not_applicable: 'bg-slate-50 text-slate-500',
   };
   return (
@@ -118,35 +121,92 @@ export function PageHeading({ eyebrow, title, description, children }) {
     </div>
   );
 }
-export function Field({ label, value, onChange, type = 'text', disabled = false, hint }) {
+export function Field({
+  label,
+  value,
+  onChange,
+  type = 'text',
+  disabled = false,
+  hint,
+  error,
+  warning,
+  id,
+}) {
+  const autoId = useId();
+  const inputId = id || autoId;
+  const msg = error || warning || hint || '';
+  const msgId = msg ? `${inputId}-msg` : undefined;
+  const toneClass = error
+    ? 'border-red-300 bg-red-50/40 focus:border-red-500 focus:ring-red-500/10'
+    : warning
+      ? 'border-amber-300 bg-amber-50/30 focus:border-amber-500 focus:ring-amber-500/10'
+      : '';
   return (
-    <label className="block">
-      <span className="mb-1.5 block text-[12px] font-medium text-slate-600">{label}</span>
-      <input
-        type={type}
-        value={value ?? ''}
-        onChange={(e) => onChange(e.target.value)}
-        disabled={disabled}
-        className="input"
-      />
-      {hint && <span className="mt-1 block text-[11px] text-slate-400">{hint}</span>}
-    </label>
+    <div>
+      <label className="block" htmlFor={inputId}>
+        <span className="mb-1.5 flex items-center justify-between gap-2 text-[12px] font-medium text-slate-600">
+          <span>{label}</span>
+        </span>
+        <input
+          id={inputId}
+          type={type}
+          value={value ?? ''}
+          onChange={(e) => onChange(e.target.value)}
+          disabled={disabled}
+          aria-invalid={error ? 'true' : undefined}
+          aria-describedby={msgId}
+          className={`input ${toneClass}`}
+        />
+      </label>
+      {error && (
+        <span id={msgId} className="mt-1 block text-[11px] font-medium text-red-600">
+          {error}
+        </span>
+      )}
+      {!error && warning && (
+        <span id={msgId} className="mt-1 block text-[11px] font-medium text-amber-700">
+          {warning}
+        </span>
+      )}
+      {!error && !warning && hint && (
+        <span id={msgId} className="mt-1 block text-[11px] text-slate-400">
+          {hint}
+        </span>
+      )}
+    </div>
   );
 }
 export function Modal({ title, onClose, children, wide = false }) {
+  useEffect(() => {
+    if (!onClose) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4"
       role="dialog"
       aria-modal="true"
       aria-label={title}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && onClose) onClose();
+      }}
     >
       <div
         className={`max-h-[90vh] w-full ${wide ? 'max-w-4xl' : 'max-w-xl'} overflow-y-auto rounded-2xl bg-white shadow-2xl`}
       >
         <div className="flex items-center justify-between border-b border-slate-100 p-6">
           <h2 className="text-lg font-semibold">{title}</h2>
-          <button aria-label="Đóng" onClick={onClose} className="rounded-lg p-2 hover:bg-slate-100">
+          <button
+            type="button"
+            aria-label="Đóng"
+            onClick={onClose}
+            className="rounded-lg p-2 hover:bg-slate-100"
+          >
             <X size={18} />
           </button>
         </div>

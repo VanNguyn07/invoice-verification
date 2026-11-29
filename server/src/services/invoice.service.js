@@ -16,7 +16,7 @@ import {
   parseLocalNumber,
 } from './invoice-data.service.js';
 import { validateAndNormalizeBill, reconcileBillWithInvoice } from './bill.service.js';
-import { reconcilePdfWithXml } from './xml-reconciliation.service.js';
+import { reconcilePdfWithXml, reconcileXmlWithPortal } from './xml-reconciliation.service.js';
 import { fail, AppError } from '../lib/errors.js';
 const queue = [];
 let running = false;
@@ -60,7 +60,7 @@ export async function previewXml(userId, file) {
        FROM invoices
        WHERE owner_id=$1
          AND seller_tax_code=$2
-         AND regexp_replace(invoice_symbol,'^1(?=[CK])','')=regexp_replace($3,'^1(?=[CK])','')
+         AND regexp_replace(invoice_symbol,'^[1-6](?=[CK])','')=regexp_replace($3,'^[1-6](?=[CK])','')
          AND ltrim(invoice_number,'0')=ltrim($4,'0')
        LIMIT 1`,
       [userId, extracted.data.sellerTaxCode, extracted.data.symbol, extracted.data.number],
@@ -745,7 +745,7 @@ function classifyPortalOutcome(statusText) {
     return 'MISMATCH';
   }
   if (
-    /(?:da\s+(?:duoc\s+)?cap\s+ma|hop\s+le|ton\s+tai\s+hoa\s+don|da\s+phat\s+hanh|da\s+tiep\s+nhan|da\s+gui\s+du\s+lieu\s+den\s+co\s+quan\s+thue)/.test(
+    /(?:da\s+(?:duoc\s+)?cap\s+ma|hop\s+le|ton\s+tai\s+hoa\s+don|da\s+phat\s+hanh|da\s+tiep\s+nhan|da\s+(?:tiep\s+)?nhan\s+hoa\s+don|da\s+gui\s+du\s+lieu\s+den\s+co\s+quan\s+thue)/.test(
       f,
     )
   ) {
@@ -793,10 +793,10 @@ export async function submitConnectorResult(token, payload) {
   if (!session) {
     fail('Phiên SmartBill Connector không hợp lệ hoặc không tồn tại.', 'CONNECTOR_SESSION_INVALID', 401);
   }
-  if (session.state !== 'pending') {
+  if (session.state !== 'pending' && session.state !== 'completed') {
     fail('Phiên SmartBill Connector đã được sử dụng hoặc đã đóng.', 'CONNECTOR_SESSION_USED', 409);
   }
-  if (new Date(session.expires_at).getTime() <= Date.now()) {
+  if (session.state === 'pending' && new Date(session.expires_at).getTime() <= Date.now()) {
     await persistSessionRejection(session, {
       state: 'expired',
       errorCode: 'CONNECTOR_SESSION_EXPIRED',
@@ -875,19 +875,58 @@ export async function submitConnectorResult(token, payload) {
     );
   }
 
-  const fingerprintSeed = page.verificationTimestampText
-    ? `${capturedTaxCode}|${normConnectorSymbol(capturedSymbol)}|${normConnectorNumber(capturedNumber)}|${String(page.verificationTimestampText).trim()}|${String(portalReturned.issuanceAndCodeStatus || '').trim()}`
-    : `${capturedTaxCode}|${normConnectorSymbol(capturedSymbol)}|${normConnectorNumber(capturedNumber)}|${String(payload.capturedAt || '')}|${String(payload.fingerprint || '')}`;
+  const capturedStamp = String(payload.capturedAt || payload.fingerprint || '').trim();
+  const fingerprintSeed = [
+    capturedTaxCode,
+    normConnectorSymbol(capturedSymbol),
+    normConnectorNumber(capturedNumber),
+    capturedTotal,
+    String(page.verificationTimestampText || '').trim(),
+    String(portalReturned.issuanceAndCodeStatus || '').trim(),
+    capturedStamp,
+  ].join('|');
   const submissionFingerprint = createHash('sha256').update(fingerprintSeed).digest('hex');
 
   const outcome = await transaction(async (c) => {
     const lockedSession = await xmlModel.getConnectorSessionByTokenHash(c, tokenHash, true);
-    if (!lockedSession || lockedSession.state !== 'pending') {
-      return { reject: ['expired', 'CONNECTOR_SESSION_USED', 'Phiên SmartBill Connector đã được sử dụng.', 409] };
+    if (!lockedSession) {
+      return {
+        reject: ['expired', 'CONNECTOR_SESSION_USED', 'Phiên SmartBill Connector không hợp lệ.', 409],
+        preserveSessionState: true,
+      };
     }
+    if (lockedSession.state === 'completed') {
+      if (lockedSession.submission_fingerprint === submissionFingerprint && lockedSession.result_check_id) {
+        const existing = await xmlModel.getCompletedConnectorResult(c, lockedSession);
+        if (existing) {
+          return {
+            ok: true,
+            idempotent: true,
+            sessionId: lockedSession.id,
+            invoiceId: lockedSession.invoice_id,
+            ...existing,
+          };
+        }
+      }
+      return {
+        reject: ['completed', 'CONNECTOR_SESSION_USED', 'Phiên SmartBill Connector đã được sử dụng.', 409],
+        preserveSessionState: true,
+      };
+    }
+    if (lockedSession.state !== 'pending') {
+      return {
+        reject: [
+          lockedSession.state,
+          'CONNECTOR_SESSION_USED',
+          'Phiên SmartBill Connector đã được sử dụng hoặc đã đóng.',
+          409,
+        ],
+        preserveSessionState: true,
+      };
+    }
+
     const invoice = await model.getInvoice(c, lockedSession.invoice_id, lockedSession.owner_id, true);
     const xmlRef = await xmlModel.getXmlReferenceByInvoice(c, lockedSession.invoice_id, lockedSession.owner_id, false);
-    const duplicateReplay = await xmlModel.hasCompletedFingerprint(c, lockedSession.owner_id, submissionFingerprint);
     if (
       !invoice ||
       !xmlRef ||
@@ -905,7 +944,22 @@ export async function submitConnectorResult(token, payload) {
         ],
       };
     }
-    if (duplicateReplay) {
+
+    const duplicateReplay = await xmlModel.hasCompletedFingerprint(
+      c,
+      lockedSession.owner_id,
+      submissionFingerprint,
+      lockedSession.id,
+    );
+    const capturedMs = payload.capturedAt ? Date.parse(payload.capturedAt) : NaN;
+    const sessionCreatedMs = lockedSession.created_at
+      ? new Date(lockedSession.created_at).getTime()
+      : NaN;
+    const staleCapture =
+      Number.isFinite(capturedMs) &&
+      Number.isFinite(sessionCreatedMs) &&
+      capturedMs < sessionCreatedMs - 15_000;
+    if (duplicateReplay || staleCapture) {
       return {
         reject: [
           'rejected',
@@ -916,7 +970,52 @@ export async function submitConnectorResult(token, payload) {
       };
     }
 
-    const xmlPortalOutcome = classifyPortalOutcome(portalReturned.issuanceAndCodeStatus);
+    const normalizedPortalReturned = {
+      source: 'tax_portal_validate_xml_dom',
+      verifiedByPortalResponse: true,
+      totalAmountText: portalReturned.totalAmountText || portalReturned.totalAmount || null,
+      invoiceSymbol: portalReturned.invoiceSymbol || null,
+      invoiceNumber: portalReturned.invoiceNumber || null,
+      issueDateText: portalReturned.issueDateText || null,
+      signDateText: portalReturned.signDateText || null,
+      issuanceAndCodeStatus: portalReturned.issuanceAndCodeStatus || null,
+      sellerTaxpayer: portalReturned.sellerTaxpayer || null,
+      buyerTaxpayer: portalReturned.buyerTaxpayer || null,
+      digitalSignatures: portalReturned.digitalSignatures || null,
+    };
+    const xmlSuppliedPayload = {
+      source: 'user_xml_echoed_by_portal_ui',
+      verifiedByPortalResponse: false,
+      sellerTaxCode: xmlSupplied.sellerTaxCode || null,
+      invoiceTemplateName: xmlSupplied.invoiceTemplateName || null,
+      invoiceSymbol: xmlSupplied.invoiceSymbol || null,
+      invoiceNumber: xmlSupplied.invoiceNumber || null,
+      totalAmountText: xmlSupplied.totalAmountText || null,
+    };
+    const rawPortalDisplayed = payload.portalDisplayed || {};
+    const portalDisplayedPayload = {
+      source: 'portal_result_page_displayed',
+      verifiedByPortalResponse: false,
+      sellerTaxCode: rawPortalDisplayed.sellerTaxCode || xmlSuppliedPayload.sellerTaxCode,
+      invoiceTemplateName:
+        rawPortalDisplayed.invoiceTemplateName || xmlSuppliedPayload.invoiceTemplateName,
+      invoiceSymbol: rawPortalDisplayed.invoiceSymbol || xmlSuppliedPayload.invoiceSymbol,
+      invoiceNumber: rawPortalDisplayed.invoiceNumber || xmlSuppliedPayload.invoiceNumber,
+      totalAmountText: rawPortalDisplayed.totalAmountText || xmlSuppliedPayload.totalAmountText,
+      issueDateText: rawPortalDisplayed.issueDateText || normalizedPortalReturned.issueDateText,
+      signDateText: rawPortalDisplayed.signDateText || normalizedPortalReturned.signDateText,
+    };
+    const portalXmlReconciliation = reconcileXmlWithPortal({
+      xmlData: xmlRef.data || null,
+      portalReturned: normalizedPortalReturned,
+      xmlSupplied: portalDisplayedPayload,
+    });
+    const criticalPortalMismatch = (portalXmlReconciliation.fields || []).some(
+      (f) => f.critical && f.status === 'mismatched',
+    );
+    const xmlPortalOutcome = criticalPortalMismatch
+      ? 'MISMATCH'
+      : classifyPortalOutcome(normalizedPortalReturned.issuanceAndCodeStatus);
     const sourceUrl = String(page.url || lockedSession.portal_url || 'https://hoadondientu.gdt.gov.vn/').slice(0, 500);
     const portalResultPayload = {
       provenance: 'browser_assisted_dom',
@@ -926,21 +1025,10 @@ export async function submitConnectorResult(token, payload) {
       xmlSha256: lockedSession.xml_sha256,
       pageTitle: page.title || null,
       verificationTimestampText: page.verificationTimestampText || null,
-      xmlSupplied: {
-        sellerTaxCode: xmlSupplied.sellerTaxCode || null,
-        invoiceTemplateName: xmlSupplied.invoiceTemplateName || null,
-        invoiceSymbol: xmlSupplied.invoiceSymbol || null,
-        invoiceNumber: xmlSupplied.invoiceNumber || null,
-        totalAmountText: xmlSupplied.totalAmountText || null,
-      },
-      portalReturned: {
-        issueDateText: portalReturned.issueDateText || null,
-        signDateText: portalReturned.signDateText || null,
-        issuanceAndCodeStatus: portalReturned.issuanceAndCodeStatus || null,
-        sellerTaxpayer: portalReturned.sellerTaxpayer || null,
-        buyerTaxpayer: portalReturned.buyerTaxpayer || null,
-        digitalSignatures: portalReturned.digitalSignatures || null,
-      },
+      xmlSupplied: xmlSuppliedPayload,
+      portalDisplayed: portalDisplayedPayload,
+      portalReturned: normalizedPortalReturned,
+      portalXmlReconciliation,
       warnings: Array.isArray(payload.warnings) ? payload.warnings.slice(0, 10) : [],
     };
 
@@ -954,7 +1042,9 @@ export async function submitConnectorResult(token, payload) {
       source: sourceUrl,
       query: expected,
       result: portalResultPayload,
-      note: 'Kết quả do SmartBill Connector thu thập từ DOM trình duyệt (không phải API xác thực độc lập).',
+      note: criticalPortalMismatch
+        ? 'Có sai lệch thông tin giữa tệp XML và kết quả trả về từ Cổng thuế.'
+        : 'Đã ghi nhận kết quả kiểm tra hóa đơn từ Cổng thuế.',
       checkedAt: payload.capturedAt || null,
     });
 
@@ -981,7 +1071,7 @@ export async function submitConnectorResult(token, payload) {
           address: sellerTaxpayer.address || null,
           status: sellerTaxpayer.activityStatus || null,
         },
-        note: 'Tái sử dụng trạng thái người nộp thuế từ kết quả Cổng thuế qua SmartBill Connector.',
+        note: 'Đã cập nhật tình trạng hoạt động của người bán từ Cổng thuế.',
         checkedAt: payload.capturedAt || null,
       });
     }
@@ -998,6 +1088,7 @@ export async function submitConnectorResult(token, payload) {
       xmlVersion: lockedSession.xml_version,
       xmlPortalOutcome,
       companyOutcome,
+      portalXmlReconciliationStatus: portalXmlReconciliation.status,
     });
 
     return {
@@ -1013,12 +1104,14 @@ export async function submitConnectorResult(token, payload) {
 
   if (outcome.reject) {
     const [state, code, msg, status] = outcome.reject;
-    await persistSessionRejection(session, {
-      state,
-      errorCode: code,
-      errorMessage: msg,
-      auditAction: 'connector_submission_rejected',
-    });
+    if (!outcome.preserveSessionState) {
+      await persistSessionRejection(session, {
+        state,
+        errorCode: code,
+        errorMessage: msg,
+        auditAction: 'connector_submission_rejected',
+      });
+    }
     fail(msg, code, status);
   }
   return outcome;

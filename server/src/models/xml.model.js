@@ -259,10 +259,36 @@ export async function updateConnectorSession(
   );
 }
 
-export async function hasCompletedFingerprint(c, ownerId, fingerprint) {
+export async function hasCompletedFingerprint(c, ownerId, fingerprint, excludeSessionId = null) {
   const { rowCount } = await c.query(
-    "SELECT 1 FROM connector_verification_sessions WHERE owner_id=$1 AND submission_fingerprint=$2 AND state='completed' LIMIT 1",
-    [ownerId, fingerprint],
+    `SELECT 1 FROM connector_verification_sessions
+     WHERE owner_id=$1 AND submission_fingerprint=$2 AND state='completed'
+       AND ($3::uuid IS NULL OR id <> $3::uuid)
+     LIMIT 1`,
+    [ownerId, fingerprint, excludeSessionId],
   );
   return rowCount > 0;
+}
+
+export async function getCompletedConnectorResult(c, session) {
+  if (!session?.result_check_id) return null;
+  const portalRes = await c.query(
+    'SELECT id, outcome FROM verification_checks WHERE id=$1 LIMIT 1',
+    [session.result_check_id],
+  );
+  const portalCheck = portalRes.rows[0];
+  if (!portalCheck) return null;
+  const companyRes = await c.query(
+    `SELECT id, outcome FROM verification_checks
+     WHERE invoice_id=$1 AND kind='company' AND result->>'sessionId'=$2
+     ORDER BY checked_at DESC LIMIT 1`,
+    [session.invoice_id, String(session.id)],
+  );
+  const companyCheck = companyRes.rows[0] || null;
+  return {
+    portalCheckId: portalCheck.id,
+    xmlPortalOutcome: portalCheck.outcome,
+    companyCheckId: companyCheck?.id || null,
+    companyOutcome: companyCheck?.outcome || null,
+  };
 }

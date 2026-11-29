@@ -2,8 +2,67 @@ import axios from 'axios';
 import { HttpCookieAgent, HttpsCookieAgent } from 'http-cookie-agent/http';
 import { CookieJar } from 'tough-cookie';
 import { createHash } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { rootCertificates } from 'node:tls';
+import { fileURLToPath } from 'node:url';
 import { AppError } from './validation.js';
 import { parseCompany, interpretInvoice } from './parsers.js';
+
+const CERTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../../certs');
+const PEM_CERT_RE = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g;
+let cachedCaKey = null;
+let cachedCaResult = null;
+
+function extractPemCertificates(pemText) {
+  return String(pemText || '').match(PEM_CERT_RE) || [];
+}
+
+/**
+ * Load Node's built-in root CAs plus bundled tax-portal intermediate CAs and NODE_EXTRA_CA_CERTS.
+ */
+export function loadTrustedCaCertificates() {
+  const extraPath = process.env.NODE_EXTRA_CA_CERTS ? resolve(process.env.NODE_EXTRA_CA_CERTS) : '';
+  if (cachedCaResult && cachedCaKey === extraPath) return cachedCaResult;
+
+  const certSet = new Set(rootCertificates);
+  const loadedFiles = [];
+
+  if (existsSync(CERTS_DIR)) {
+    const pemFiles = readdirSync(CERTS_DIR)
+      .filter((name) => name.endsWith('.pem'))
+      .sort();
+    for (const name of pemFiles) {
+      const fullPath = resolve(CERTS_DIR, name);
+      try {
+        const blocks = extractPemCertificates(readFileSync(fullPath, 'utf8'));
+        if (blocks.length) {
+          for (const block of blocks) certSet.add(block);
+          loadedFiles.push(name);
+        }
+      } catch {
+        // Ignore unreadable cert file and rely on other available CAs
+      }
+    }
+  }
+
+  if (extraPath && existsSync(extraPath)) {
+    try {
+      const blocks = extractPemCertificates(readFileSync(extraPath, 'utf8'));
+      if (blocks.length) {
+        for (const block of blocks) certSet.add(block);
+        if (!loadedFiles.includes(extraPath)) loadedFiles.push(extraPath);
+      }
+    } catch {
+      // Ignore unreadable extra CA path
+    }
+  }
+
+  cachedCaKey = extraPath;
+  cachedCaResult = { ca: [...certSet], loadedFiles };
+  return cachedCaResult;
+}
+
 export const URLS = {
   companyPage: 'https://tracuunnt.gdt.gov.vn/tcnnt/mstdn.jsp',
   companyCaptcha: 'https://tracuunnt.gdt.gov.vn/tcnnt/captcha.png?uid=',
@@ -14,6 +73,7 @@ export const URLS = {
 // 	Tạo HTTP client kết nối nguồn
 export function createUpstreamClient() {
   const jar = new CookieJar(); //giữ cookie do cổng thuế cấp và gửi lại khi phù hợp.
+  const { ca } = loadTrustedCaCertificates();
   const options = {
     cookies: { jar },
     keepAlive: true, // cho phép tái sử dụng kết nối
@@ -25,7 +85,11 @@ export function createUpstreamClient() {
     timeout: 20_000,
     maxRedirects: 4,
     httpAgent: new HttpCookieAgent(options),
-    httpsAgent: new HttpsCookieAgent(options),
+    httpsAgent: new HttpsCookieAgent({
+      ...options,
+      ca,
+      rejectUnauthorized: true,
+    }),
     maxContentLength: 3 * 1024 * 1024,
     maxBodyLength: 64 * 1024,
     headers: {
