@@ -18,7 +18,7 @@ export async function storeFile(file, purpose = 'invoice') {
     mime = 'image/jpeg';
   else if (
     ext === '.xml' &&
-    purpose === 'invoice' &&
+    ['invoice', 'xml_reference'].includes(purpose) &&
     /^\s*(?:<\?xml|<\w)/.test(b.toString('utf8', 0, 256))
   )
     mime = 'application/xml';

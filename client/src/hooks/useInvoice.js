@@ -31,7 +31,60 @@ export function useInvoice(id) {
     [busy, setBusy] = useState(false),
     [actionError, setActionError] = useState(''),
     [message, setMessage] = useState(''),
-    [captcha, setCaptcha] = useState(null);
+    [captcha, setCaptcha] = useState(null),
+    [connectorState, setConnectorState] = useState(() => ({
+      detected:
+        typeof document !== 'undefined' &&
+        document.documentElement?.dataset?.smartbillConnectorReady != null,
+      status: 'idle',
+      sessionId: null,
+      message: '',
+      error: '',
+    }));
+
+  useEffect(() => {
+    function onMessage(event) {
+      if (event.source !== window || event.origin !== window.location.origin) return;
+      const msg = event.data;
+      if (!msg || msg.source !== 'smartbill-connector') return;
+
+      if (msg.type === 'SMARTBILL_CONNECTOR_PONG') {
+        setConnectorState((prev) => ({ ...prev, detected: true }));
+        return;
+      }
+      if (msg.type === 'SMARTBILL_CONNECTOR_STARTED') {
+        setConnectorState((prev) => ({
+          ...prev,
+          detected: true,
+          status: msg.ok ? 'waiting' : 'error',
+          sessionId: msg.sessionId || prev.sessionId,
+          message: msg.ok ? 'Đã mở Cổng thuế qua SmartBill Connector.' : '',
+          error: msg.ok ? '' : msg.error || 'Không mở được Cổng thuế qua SmartBill Connector.',
+        }));
+        return;
+      }
+      if (msg.type === 'SMARTBILL_CONNECTOR_STATUS' && (!msg.invoiceId || msg.invoiceId === id)) {
+        const st = msg.status || {};
+        setConnectorState((prev) => ({
+          ...prev,
+          detected: true,
+          status: st.state || prev.status,
+          sessionId: msg.sessionId || prev.sessionId,
+          message: st.state === 'error' ? '' : st.message || '',
+          error: st.state === 'error' ? st.message || 'Lỗi đồng bộ từ SmartBill Connector.' : '',
+        }));
+        if (st.state === 'synced') {
+          void r.reload(true);
+        }
+      }
+    }
+    window.addEventListener('message', onMessage);
+    window.postMessage(
+      { source: 'smartbill-app', type: 'SMARTBILL_CONNECTOR_PING' },
+      window.location.origin,
+    );
+    return () => window.removeEventListener('message', onMessage);
+  }, [id, r.reload]);
 
   useEffect(() => {
     if (r.data) {
@@ -195,11 +248,31 @@ export function useInvoice(id) {
     const version = r.data?.purchaseBill?.data_version ?? null;
     return perform(
       () => invoiceService.saveBill(id, validation.normalizedBill, version),
-      version
-        ? 'Đã lưu bill mua hàng phiên bản mới. Bấm “Đối chiếu lại” để cập nhật kết quả đối chiếu.'
-        : 'Đã lưu bill mua hàng và tự động đối chiếu với hóa đơn.',
+      'Đã lưu bill mua hàng và cập nhật đối chiếu bổ sung.',
     );
   };
+
+  const removeBill = () =>
+    perform(async () => {
+      const res = await invoiceService.removeBill(id);
+      setBillDraft(null);
+      return res;
+    }, 'Đã gỡ bill mua hàng khỏi hồ sơ.');
+
+  const clearBillDraft = () => {
+    if (!r.data?.purchaseBill) {
+      setBillDraft(null);
+      setBillFieldErrors({});
+      setBillWarnings([]);
+      setBillImportError('');
+    }
+  };
+
+  const replaceXml = (file) =>
+    perform(
+      () => invoiceService.replaceXml(id, file, r.data?.data_version),
+      'Đã cập nhật XML tham chiếu và tự động đối chiếu lại với dữ liệu PDF.',
+    );
 
   const rerunBillReconciliation = () =>
     perform(
@@ -210,6 +283,42 @@ export function useInvoice(id) {
         }),
       'Đã chạy lại đối chiếu bill mua hàng và lưu vào lịch sử.',
     );
+
+  async function startConnectorVerification() {
+    setBusy(true);
+    setActionError('');
+    setMessage('');
+    try {
+      const session = await invoiceService.createConnectorSession(id);
+      setConnectorState((prev) => ({
+        ...prev,
+        status: 'starting',
+        sessionId: session.sessionId,
+        message: 'Đang kết nối với SmartBill Connector...',
+        error: '',
+      }));
+      window.postMessage(
+        {
+          source: 'smartbill-app',
+          type: 'SMARTBILL_CONNECTOR_START',
+          session: {
+            ...session,
+            invoiceId: id,
+            submissionEndpoint: `${window.location.origin}/api/connector/submissions`,
+          },
+        },
+        window.location.origin,
+      );
+      await r.reload(true);
+      return session;
+    } catch (e) {
+      setActionError(e.message);
+      setConnectorState((prev) => ({ ...prev, status: 'error', error: e.message }));
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const review = (action, reason) =>
     perform(
@@ -270,7 +379,12 @@ export function useInvoice(id) {
     importBillExcel,
     save,
     saveBill,
+    removeBill,
+    clearBillDraft,
+    replaceXml,
     rerunBillReconciliation,
+    startConnectorVerification,
+    connectorState,
     review,
     retry,
     getCaptcha,

@@ -1,0 +1,49 @@
+{
+  "manifest_version": 3,
+  "name": "SmartBill Connector",
+  "version": "0.1.0",
+  "description": "PoC đọc kết quả kiểm tra hóa đơn XML hiển thị trên cổng thuế hoadondientu.gdt.gov.vn và xuất JSON có cấu trúc.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "smartbill-connector@smartbill.local",
+      "strict_min_version": "109.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    }
+  },
+  "permissions": ["storage"],
+  "host_permissions": [
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "action": {
+    "default_title": "SmartBill Connector",
+    "default_popup": "src/popup.html",
+    "default_icon": {
+      "16": "icons/icon.svg",
+      "32": "icons/icon.svg",
+      "48": "icons/icon.svg"
+    }
+  },
+  "icons": {
+    "16": "icons/icon.svg",
+    "32": "icons/icon.svg",
+    "48": "icons/icon.svg"
+  },
+  "background": {
+    "scripts": ["src/background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://hoadondientu.gdt.gov.vn/*"],
+      "js": ["src/parser.js", "src/content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["http://localhost/*", "http://127.0.0.1/*"],
+      "js": ["src/bridge.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

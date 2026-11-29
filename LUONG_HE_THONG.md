@@ -1,19 +1,20 @@
 # SmartBill — Luồng nghiệp vụ, vai trò và tác vụ
 
-> Tài liệu mô tả chức năng đang có trong mã nguồn tại thời điểm cập nhật ngày 24/10/2026. Nội dung phân biệt xử lý tài liệu thật, kiểm tra nội bộ, đối chiếu nguồn và quyết định của người dùng.
+> Tài liệu mô tả chức năng đang có trong mã nguồn tại thời điểm cập nhật gần nhất. Nội dung phân biệt xử lý tài liệu thật, kiểm tra nội bộ, đối chiếu tự động PDF–XML, SmartBill Connector, bill mua hàng tùy chọn và quyết định của người dùng.
 
 ## 1. Hệ thống đang làm gì?
 
-SmartBill tiếp nhận hóa đơn GTGT dưới dạng PDF, ảnh hoặc XML; trích xuất các trường để giảm nhập tay; cho người dùng xem lại với tài liệu gốc; kiểm tra dữ liệu; ghi nhận kết quả đối chiếu; xét duyệt và lưu lịch sử xử lý.
+SmartBill tiếp nhận **PDF/ảnh hóa đơn GTGT (dữ liệu trích xuất chính)** và tùy chọn đính kèm **XML tham chiếu (khuyến nghị)** hoặc **bill mua hàng** qua modal ngay khi tiếp nhận hoặc bổ sung sau trong Workspace; trích xuất dữ liệu PDF để giảm nhập tay; tự động đối chiếu PDF–XML/bill mỗi khi thêm hoặc cập nhật nguồn tham chiếu mà không ghi đè dữ liệu PDF; hỗ trợ kiểm tra qua **SmartBill Connector** (thu thập DOM Cổng thuế gắn theo phiên) hoặc tra MST/ghi nhận thủ công; xét duyệt và lưu lịch sử xử lý.
 
 Luồng tổng quát:
 
-**Đăng ký/đăng nhập → hoàn thiện bill mua hàng (thủ công hoặc Excel .xlsx) → tải tài liệu → trích xuất → tự động đối chiếu bill & hóa đơn → xem và sửa dữ liệu → kiểm tra lại → đối chiếu cổng thuế → xét duyệt nội bộ → lưu và tra cứu hồ sơ.**
+**Đăng ký/đăng nhập → tải PDF hóa đơn (tùy chọn kèm XML tham chiếu & bill mua hàng) → trích xuất PDF & tự động đối chiếu nếu có nguồn → xem/sửa dữ liệu PDF cạnh bản gốc (hoặc bổ sung XML/bill sau trong Workspace) → kiểm tra Cổng thuế (SmartBill Connector / CAPTCHA / thủ công) → xét duyệt nội bộ → lưu và tra cứu hồ sơ.**
 
-Đối chiếu nguồn cổng thuế tách biệt hoàn toàn với đối chiếu bill mua hàng và có hai cách riêng:
+Đối chiếu nguồn Cổng thuế tách biệt hoàn toàn với đối chiếu PDF–XML và bill mua hàng tùy chọn, gồm ba phương thức riêng:
 
-- **Thông tin người nộp thuế (MST):** backend gọi nguồn thuế, người dùng tự đọc và nhập CAPTCHA.
-- **Hóa đơn GTGT:** người dùng tra trực tiếp trên cổng hóa đơn, sau đó ghi nhận kết quả thủ công và bằng chứng vào SmartBill.
+- **SmartBill Connector (`extension/`):** mở Cổng hóa đơn điện tử với phiên gắn chặt theo tài khoản, hồ sơ và phiên bản XML; sau khi người dùng tải XML và nhập CAPTCHA trên Cổng thuế, extension đọc DOM trả về, gửi về SmartBill (đánh dấu thu thập trình duyệt, không phải API xác thực độc lập) và tự động tái sử dụng trạng thái hoạt động của MST người bán.
+- **Thông tin người nộp thuế (MST):** backend gọi nguồn thuế, người dùng tự đọc và nhập CAPTCHA (nếu chưa tái sử dụng từ Connector).
+- **Hóa đơn GTGT thủ công:** người dùng tra trực tiếp trên cổng hóa đơn, sau đó ghi nhận kết quả thủ công và bằng chứng vào SmartBill.
 
 Ứng dụng hiện tiếp nhận tài liệu thật. Kết quả hiển thị trên luồng sử dụng không lấy từ dữ liệu giả của bộ test. Tuy nhiên, lấy được dữ liệu từ tài liệu, đáp ứng quy tắc số học và đối chiếu được nguồn là ba kết quả khác nhau.
 

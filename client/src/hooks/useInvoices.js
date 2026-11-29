@@ -35,7 +35,7 @@ export function useUpload() {
   const navigate = useNavigate(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
-  async function upload(file, bill = null) {
+  async function upload(file, bill = null, xmlFile = null) {
     if (!file) {
       setError('Chọn một tài liệu trước khi tiếp tục.');
       return null;
@@ -43,7 +43,7 @@ export function useUpload() {
     setBusy(true);
     setError('');
     try {
-      const result = await invoiceService.upload(file, bill);
+      const result = await invoiceService.upload(file, bill, xmlFile);
       navigate('/invoices/' + result.id);
       return result;
     } catch (e) {

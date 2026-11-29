@@ -277,3 +277,34 @@ export const reconciliationMeta = {
     description: 'Hệ thống đang trích xuất PDF hóa đơn và sẽ tự động đối chiếu ngay sau khi hoàn tất.',
   },
 };
+
+export const xmlReconciliationMeta = {
+  MATCHED: {
+    label: 'Khớp PDF · XML',
+    tone: 'matched',
+    description: 'Dữ liệu trích xuất từ PDF khớp với tệp XML tham chiếu.',
+  },
+  MISMATCHED: {
+    label: 'Lệch PDF · XML',
+    tone: 'mismatched',
+    description: 'Phát hiện sai lệch giữa dữ liệu PDF và tệp XML tham chiếu. Cần kiểm tra hoặc cập nhật trước khi xét duyệt.',
+  },
+  INSUFFICIENT_DATA: {
+    label: 'Thiếu dữ liệu PDF/XML',
+    tone: 'insufficient',
+    description: 'Một số trường cốt lõi giữa PDF và XML còn thiếu hoặc chưa đọc được.',
+  },
+  PENDING: {
+    label: 'Chờ đối chiếu XML',
+    tone: 'pending',
+    description: 'Hệ thống đang trích xuất PDF để tự động đối chiếu với XML.',
+  },
+};
+
+export const xmlFieldStatusMeta = {
+  matched: { label: 'Khớp' },
+  mismatched: { label: 'Sai lệch' },
+  missing: { label: 'Thiếu dữ liệu' },
+  unreadable: { label: 'Không đọc được' },
+  not_applicable: { label: 'Không áp dụng' },
+};

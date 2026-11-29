@@ -10,6 +10,7 @@ import {
   Trash2,
   ExternalLink,
   FileText,
+  FileCode2,
   LoaderCircle,
   Eye,
   ShieldCheck,
@@ -28,9 +29,11 @@ import {
   money,
 } from '../components/ui';
 import SourceChecks from '../components/SourceChecks';
-import BillReconciliation, { BillReconciliationBanner } from '../components/BillReconciliation';
+import ReconciliationPanel, { ReconciliationBanner } from '../components/ReconciliationPanel';
 import PdfViewer from '../components/PdfViewer';
 import XmlInvoicePreview from '../components/XmlInvoicePreview';
+import { xmlFieldStatusMeta } from '../utils/bill';
+
 const groups = [
   [
     'Thông tin hóa đơn',
@@ -58,6 +61,7 @@ const groups = [
     ],
   ],
 ];
+
 function Findings({ items }) {
   return (
     <div className="space-y-2">
@@ -85,20 +89,57 @@ function Findings({ items }) {
     </div>
   );
 }
+
+function XmlFieldIndicator({ field }) {
+  if (!field || field.status === 'not_applicable') return null;
+  if (field.status === 'matched') {
+    return (
+      <span className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium text-emerald-700">
+        ✓ Khớp XML
+      </span>
+    );
+  }
+  if (field.status === 'mismatched') {
+    return (
+      <span className="mt-1 block text-[10px] font-medium text-red-600">
+        Lệch XML · chuẩn: {field.xmlValue || '—'}
+      </span>
+    );
+  }
+  return (
+    <span className="mt-1 block text-[10px] font-medium text-amber-700">
+      {xmlFieldStatusMeta[field.status]?.label || field.status}
+      {field.xmlValue ? ` · XML: ${field.xmlValue}` : ''}
+    </span>
+  );
+}
+
 export default function Workspace() {
-  const { id } = useParams(),
-    s = useInvoice(id),
-    [tab, setTab] = useState('data'),
-    [review, setReview] = useState(null),
-    [reason, setReason] = useState(''),
-    [original, setOriginal] = useState(false);
+  const { id } = useParams();
+  const s = useInvoice(id);
+  const [tab, setTab] = useState('data');
+  const [docView, setDocView] = useState('pdf');
+  const [billModalSignal, setBillModalSignal] = useState(0);
+  const [review, setReview] = useState(null);
+  const [reason, setReason] = useState('');
+  const [original, setOriginal] = useState(false);
+
   const { invoice: i, draft: d } = s;
   if (s.loading) return <Loading />;
   if (!i) return <Alert>{s.error || 'Không tìm thấy hồ sơ.'}</Alert>;
-  const isXml = i.mime_type === 'application/xml';
-  const processing = ['queued', 'processing'].includes(i.processing_state),
-    editable = i.processing_state === 'ready' && i.review_state === 'draft',
-    errors = i.findings.filter((f) => f.severity === 'error').length;
+
+  const isLegacyXmlDoc = i.mime_type === 'application/xml';
+  const hasXmlRef = Boolean(i.xmlReference);
+  const effectiveDocView = isLegacyXmlDoc ? 'xml' : hasXmlRef && docView === 'xml' ? 'xml' : 'pdf';
+  const processing = ['queued', 'processing'].includes(i.processing_state);
+  const editable = i.processing_state === 'ready' && i.review_state === 'draft';
+  const errors = i.findings.filter((f) => f.severity === 'error').length;
+  const xmlMismatched = i.xmlReconciliation?.status === 'MISMATCHED';
+
+  const xmlFieldMap = new Map(
+    (i.xmlReconciliation?.fields || []).map((f) => [f.key, f]),
+  );
+
   async function doReview(e) {
     e.preventDefault();
     const result = await s.review(review, reason);
@@ -107,12 +148,14 @@ export default function Workspace() {
       setReason('');
     }
   }
+
   return (
     <>
       <Link to="/invoices" className="mb-5 inline-flex items-center gap-2 text-xs text-slate-500">
         <ArrowLeft size={14} />
         Trở lại hồ sơ hóa đơn
       </Link>
+
       <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-center gap-3">
@@ -122,10 +165,13 @@ export default function Workspace() {
             <Badge state={i.review_state} />
           </div>
           <p className="mt-2 text-xs text-slate-400">
-            {i.original_name} · Phiên bản {i.data_version}
+            {i.original_name}
+            {hasXmlRef ? ` · XML ${i.xmlReference.original_name} (v${i.xmlReference.version})` : ''} ·
+            Phiên bản PDF {i.data_version}
             {s.dirty ? ' · Có thay đổi chưa lưu' : ''}
           </p>
         </div>
+
         <div className="flex flex-wrap gap-2">
           {editable && (
             <>
@@ -135,7 +181,7 @@ export default function Workspace() {
               </Button>
               <Button
                 busy={s.busy}
-                disabled={s.dirty || !!errors}
+                disabled={s.dirty || !!errors || xmlMismatched}
                 onClick={() => {
                   setReview('submit');
                   setReason('');
@@ -159,7 +205,7 @@ export default function Workspace() {
                 Từ chối
               </Button>
               <Button
-                disabled={s.busy}
+                disabled={s.busy || xmlMismatched}
                 onClick={() => {
                   setReview('accept');
                   setReason('');
@@ -185,11 +231,21 @@ export default function Workspace() {
           )}
         </div>
       </div>
+
       <div className="mb-4 space-y-3">
         <Alert>{s.actionError || s.error}</Alert>
         <Alert success>{s.message}</Alert>
       </div>
-      <BillReconciliationBanner state={s} onOpenTab={() => setTab('bill')} />
+
+      <ReconciliationBanner
+        state={s}
+        onOpenTab={() => setTab('reconcile')}
+        onOpenBillModal={() => {
+          setTab('reconcile');
+          setBillModalSignal((n) => n + 1);
+        }}
+      />
+
       {processing && (
         <div className="panel mb-6 flex items-center gap-4 p-6">
           <LoaderCircle size={24} className="animate-spin text-emerald-700" />
@@ -200,12 +256,13 @@ export default function Workspace() {
                 : 'Đang đọc và trích xuất tài liệu'}
             </p>
             <p className="mt-2 text-xs text-slate-500">
-              Bạn có thể xem bản gốc trong lúc chờ. Kết quả sẽ tự cập nhật; OCR có thể cần thêm thời
-              gian.
+              Bạn có thể xem bản gốc PDF hoặc XML tham chiếu trong lúc chờ. Kết quả đối chiếu sẽ
+              chạy tự động khi trích xuất hoàn tất.
             </p>
           </div>
         </div>
       )}
+
       {i.processing_state === 'failed' && (
         <div className="mb-6 space-y-3">
           <Alert>{i.processing_error}</Alert>
@@ -215,20 +272,56 @@ export default function Workspace() {
           </Button>
         </div>
       )}
+
       <div className="grid items-start gap-6 2xl:grid-cols-[.9fr_1.1fr] xl:grid-cols-2">
+        {/* Cột trái: Trình xem PDF / XML tham chiếu */}
         <section className="panel min-w-0 overflow-hidden xl:sticky xl:top-5">
-          <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
-            <span className="flex items-center gap-2 text-xs font-semibold">
-              <FileText size={15} />
-              Tài liệu gốc
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-5 py-3.5">
+            {hasXmlRef && !isLegacyXmlDoc ? (
+              <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => setDocView('pdf')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+                    effectiveDocView === 'pdf'
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  <FileText size={13} />
+                  PDF gốc
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDocView('xml')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition ${
+                    effectiveDocView === 'xml'
+                      ? 'bg-white text-emerald-900 shadow-sm'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  <FileCode2 size={13} />
+                  XML tham chiếu
+                </button>
+              </div>
+            ) : (
+              <span className="flex items-center gap-2 text-xs font-semibold">
+                <FileText size={15} />
+                Tài liệu gốc
+              </span>
+            )}
+
             <a
-              href={invoiceService.documentUrl(i.document_id)}
-              target={isXml ? undefined : '_blank'}
+              href={invoiceService.documentUrl(
+                effectiveDocView === 'xml' && hasXmlRef
+                  ? i.xmlReference.document_id
+                  : i.document_id,
+              )}
+              target={effectiveDocView === 'xml' ? undefined : '_blank'}
               rel="noreferrer"
-              className="inline-flex items-center gap-2 text-[11px] text-emerald-800"
+              className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-800"
             >
-              {isXml ? (
+              {effectiveDocView === 'xml' ? (
                 'Tải XML gốc'
               ) : (
                 <>
@@ -237,8 +330,15 @@ export default function Workspace() {
               )}
             </a>
           </div>
-          <div className={isXml ? 'bg-[#e8ebe6]' : 'min-h-[600px] bg-[#e8ebe6]'}>
-            {i.mime_type === 'application/pdf' ? (
+
+          <div className={effectiveDocView === 'xml' ? 'bg-[#e8ebe6]' : 'min-h-[600px] bg-[#e8ebe6]'}>
+            {effectiveDocView === 'xml' ? (
+              <XmlInvoicePreview
+                data={hasXmlRef ? i.xmlReference.data : i.extraction?.extracted_data}
+                fields={hasXmlRef ? i.xmlReference.preview : i.extraction?.metadata?.xmlPreview}
+                processing={!hasXmlRef && processing}
+              />
+            ) : i.mime_type === 'application/pdf' ? (
               <PdfViewer url={invoiceService.documentUrl(i.document_id)} />
             ) : i.mime_type.startsWith('image/') ? (
               <img
@@ -246,24 +346,21 @@ export default function Workspace() {
                 src={invoiceService.documentUrl(i.document_id)}
                 alt="Tài liệu hóa đơn gốc"
               />
-            ) : isXml ? (
-              <XmlInvoicePreview
-                data={i.extraction?.extracted_data}
-                fields={i.extraction?.metadata?.xmlPreview}
-                processing={processing}
-              />
             ) : null}
           </div>
         </section>
+
+        {/* Cột phải: 3 tab Dữ liệu | Đối chiếu | Cổng thuế */}
         <section className="panel min-w-0 overflow-hidden">
           <div className="flex overflow-x-auto border-b border-slate-200 px-4">
             {[
               ['data', 'Dữ liệu', Eye],
-              ['bill', 'Đối chiếu bill', Scale],
+              ['reconcile', 'Đối chiếu', Scale],
               ['checks', 'Cổng thuế', ShieldCheck],
             ].map(([key, label, Icon]) => (
               <button
                 key={key}
+                type="button"
                 onClick={() => setTab(key)}
                 className={`flex shrink-0 items-center gap-2 border-b-2 px-4 py-5 text-xs font-medium ${tab === key ? 'border-emerald-700 text-emerald-800' : 'border-transparent text-slate-400 hover:text-slate-700'}`}
               >
@@ -274,9 +371,15 @@ export default function Workspace() {
                     {errors}
                   </span>
                 )}
+                {key === 'reconcile' && i.xmlReconciliation?.status === 'MISMATCHED' && (
+                  <span className="rounded-full bg-red-100 px-1.5 text-[10px] text-red-700">
+                    Lệch
+                  </span>
+                )}
               </button>
             ))}
           </div>
+
           <div className="p-5 lg:p-6">
             {tab === 'data' && d && (
               <div className="space-y-7">
@@ -297,16 +400,17 @@ export default function Workspace() {
                   <Findings items={i.findings} />
                   {s.dirty && (
                     <p className="mt-3 text-[11px] leading-5 text-amber-800">
-                      Cảnh báo đang theo phiên bản đã lưu. Bấm “Lưu và kiểm tra” để đánh giá dữ liệu
-                      mới.
+                      Cảnh báo đang theo phiên bản đã lưu. Bấm “Lưu và kiểm tra” để đánh giá và đối
+                      chiếu lại dữ liệu mới.
                     </p>
                   )}
                 </div>
+
                 {groups.map(([label, fs]) => (
                   <section key={label}>
                     <h3 className="section-label">{label}</h3>
                     <div className="grid gap-4 sm:grid-cols-2">
-                      {fs.map(([key, label, type]) => (
+                      {fs.map(([key, fieldLabel, type]) => (
                         <div
                           key={key}
                           className={
@@ -314,22 +418,25 @@ export default function Workspace() {
                           }
                         >
                           <Field
-                            label={label}
+                            label={fieldLabel}
                             value={d[key]}
                             type={type || 'text'}
                             disabled={!editable || s.busy}
                             onChange={(v) => s.update(key, v)}
                           />
+                          <XmlFieldIndicator field={xmlFieldMap.get(key)} />
                         </div>
                       ))}
                     </div>
                   </section>
                 ))}
+
                 <section>
                   <div className="mb-4 flex items-center justify-between">
                     <h3 className="section-label mb-0">Hàng hóa, dịch vụ</h3>
                     {editable && (
                       <button
+                        type="button"
                         disabled={s.busy}
                         className="flex items-center gap-1 text-xs text-emerald-800"
                         onClick={s.addItem}
@@ -372,6 +479,7 @@ export default function Workspace() {
                             <td>
                               {editable && (
                                 <button
+                                  type="button"
                                   aria-label={'Xóa dòng ' + (n + 1)}
                                   disabled={s.busy}
                                   onClick={() => s.removeItem(n)}
@@ -391,6 +499,7 @@ export default function Workspace() {
                     dụ 10046.61.
                   </p>
                 </section>
+
                 <section>
                   <h3 className="section-label">Tổng hợp số tiền · VND</h3>
                   <div className="grid gap-4 sm:grid-cols-2">
@@ -399,26 +508,30 @@ export default function Workspace() {
                       ['taxRate', 'Thuế suất (%) / KKKNT / KCT'],
                       ['taxAmount', 'Tiền thuế GTGT'],
                       ['total', 'Tổng thanh toán'],
-                    ].map(([key, label]) => (
-                      <Field
-                        key={key}
-                        label={label}
-                        value={d[key]}
-                        disabled={!editable || s.busy}
-                        onChange={(v) => s.update(key, v)}
-                      />
+                    ].map(([key, fieldLabel]) => (
+                      <div key={key}>
+                        <Field
+                          label={fieldLabel}
+                          value={d[key]}
+                          disabled={!editable || s.busy}
+                          onChange={(v) => s.update(key, v)}
+                        />
+                        <XmlFieldIndicator field={xmlFieldMap.get(key)} />
+                      </div>
                     ))}
                   </div>
                   <div className="mt-5 flex items-center justify-between rounded-xl bg-[#eef4eb] p-4">
-                    <span className="text-xs text-emerald-900">Tổng thanh toán</span>
+                    <span className="text-xs text-emerald-900">Tổng thanh toán (PDF)</span>
                     <strong className="font-mono text-lg text-emerald-900">
                       {money(d.total)} ₫
                     </strong>
                   </div>
                 </section>
+
                 {i.extraction && (
                   <section className="border-t border-slate-100 pt-5">
                     <button
+                      type="button"
                       className="text-xs text-slate-500"
                       onClick={() => setOriginal(!original)}
                     >
@@ -433,11 +546,16 @@ export default function Workspace() {
                 )}
               </div>
             )}
-            {tab === 'bill' && <BillReconciliation state={s} />}
+
+            {tab === 'reconcile' && (
+              <ReconciliationPanel state={s} openBillSignal={billModalSignal} />
+            )}
+
             {tab === 'checks' && <SourceChecks state={s} />}
           </div>
         </section>
       </div>
+
       {review && (
         <Modal
           title={
@@ -457,8 +575,8 @@ export default function Workspace() {
             </p>
             {review === 'accept' && (
               <p className="rounded-xl bg-amber-50 p-4 text-xs leading-6 text-amber-900">
-                Nếu còn cảnh báo hoặc chưa đối chiếu đủ nguồn, cần ghi lý do ít nhất 10 ký tự. Trạng
-                thái đối chiếu được giữ nguyên.
+                Nếu còn cảnh báo, thiếu dữ liệu PDF/XML hoặc chưa đối chiếu đủ nguồn xác thực, cần
+                ghi lý do ít nhất 10 ký tự.
               </p>
             )}
             <label className="block text-xs font-medium">

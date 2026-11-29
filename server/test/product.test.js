@@ -39,7 +39,11 @@ async function ready(id) {
 }
 before(async () => {
   if (!enabled) return;
-  for (const name of ['001_initial.sql', '002_purchase_bills_reconciliation.sql']) {
+  for (const name of [
+    '001_initial.sql',
+    '002_purchase_bills_reconciliation.sql',
+    '003_xml_reconciliation_and_connector.sql',
+  ]) {
     await pool.query(await readFile(new URL(`../db/${name}`, import.meta.url), 'utf8'));
   }
   await pool.query('TRUNCATE users CASCADE');
@@ -323,7 +327,7 @@ test(
     assert.equal(reconciledInv.billReconciliation.status, 'MATCHED');
     assert.equal(reconciledInv.billReconciliation.history.length, 1);
 
-    // Sửa bill làm lệch tổng tiền -> trạng thái NEEDS_RECONCILIATION -> đối chiếu lại -> AMOUNT_MISMATCH + giữ lịch sử 2 lượt
+    // Sửa bill làm lệch tổng tiền -> tự động đối chiếu lại ngay -> AMOUNT_MISMATCH + giữ lịch sử 2 lượt
     const updatedBill = await api(`/invoices/${createdWithBill.data.id}/bill`, {
       method: 'PUT',
       body: {
@@ -338,7 +342,8 @@ test(
     assert.equal(updatedBill.r.status, 200);
     assert.equal(updatedBill.data.version, 2);
     let afterBillEdit = (await api('/invoices/' + createdWithBill.data.id)).data;
-    assert.equal(afterBillEdit.billReconciliation.status, 'NEEDS_RECONCILIATION');
+    assert.equal(afterBillEdit.billReconciliation.status, 'AMOUNT_MISMATCH');
+    assert.equal(afterBillEdit.billReconciliation.history.length, 2);
 
     const rerunRes = await api(`/invoices/${createdWithBill.data.id}/bill-reconciliation/rerun`, {
       method: 'POST',
@@ -350,7 +355,7 @@ test(
     assert.equal(rerunRes.data.difference_amount, '5000');
     afterBillEdit = (await api('/invoices/' + createdWithBill.data.id)).data;
     assert.equal(afterBillEdit.billReconciliation.status, 'AMOUNT_MISMATCH');
-    assert.equal(afterBillEdit.billReconciliation.history.length, 2);
+    assert.equal(afterBillEdit.billReconciliation.history.length, 3);
 
     // Lịch sử hoạt động nhóm theo từng hồ sơ invoice_id, sắp theo hoạt động mới nhất và phân trang sau khi nhóm
     const histInitial = await api('/history');
@@ -391,6 +396,228 @@ test(
     // Dữ liệu audit_logs nội bộ vẫn được giữ đầy đủ
     const ownDetail = (await api('/invoices/' + ownInvoice.id)).data;
     assert.ok(ownDetail.events.some((e) => e.action === 'invoice_updated'));
+
+    // Tiếp nhận chỉ với tài liệu chính (không cần XML và không cần bill) -> đối chiếu/xét duyệt không bị chặn, sau đó bổ sung XML & bill trong Workspace
+    const pdfOnlyXml = xml.replace('<SHDon>00002924</SHDon>', '<SHDon>00003001</SHDon>');
+    const onlyPrimaryForm = new FormData();
+    onlyPrimaryForm.append('file', new Blob([pdfOnlyXml], { type: 'application/xml' }), 'only-primary.xml');
+    const onlyPrimaryCreated = await api('/invoices', { method: 'POST', body: onlyPrimaryForm });
+    assert.equal(onlyPrimaryCreated.r.status, 202);
+    let onlyPrimary = await ready(onlyPrimaryCreated.data.id);
+    assert.equal(onlyPrimary.processing_state, 'ready', onlyPrimary.processing_error);
+    assert.equal(onlyPrimary.xmlReference, null);
+    assert.equal(onlyPrimary.xmlReconciliation, null);
+    assert.equal(onlyPrimary.purchaseBill, null);
+
+    // Gửi xét duyệt và chấp nhận nội bộ khi chưa có XML và chưa có bill
+    const onlySubmit = await api(`/invoices/${onlyPrimary.id}/review`, {
+      method: 'POST',
+      body: { action: 'submit', reason: '', version: onlyPrimary.data_version },
+    });
+    assert.equal(onlySubmit.r.status, 200);
+    const onlyAccept = await api(`/invoices/${onlyPrimary.id}/review`, {
+      method: 'POST',
+      body: {
+        action: 'accept',
+        reason: 'Hồ sơ chỉ có bản gốc PDF và đã kiểm tra đầy đủ theo nghiệp vụ.',
+        version: onlyPrimary.data_version,
+      },
+    });
+    assert.equal(onlyAccept.r.status, 200);
+    assert.equal(onlyAccept.data.state, 'accepted');
+    await api(`/invoices/${onlyPrimary.id}/review`, {
+      method: 'POST',
+      body: { action: 'reopen', reason: '', version: onlyPrimary.data_version },
+    });
+
+    // Bổ sung XML tham chiếu và bill mua hàng trực tiếp sau khi đã tạo hồ sơ -> tự động đối chiếu
+    const attachXmlLater = new FormData();
+    attachXmlLater.append('file', new Blob([pdfOnlyXml], { type: 'application/xml' }), 'later-ref.xml');
+    attachXmlLater.append('version', String(onlyPrimary.data_version));
+    const attachedLaterRes = await api(`/invoices/${onlyPrimary.id}/xml`, {
+      method: 'PUT',
+      body: attachXmlLater,
+    });
+    assert.equal(attachedLaterRes.r.status, 200);
+    assert.equal(attachedLaterRes.data.xmlReference.version, 1);
+    assert.equal(attachedLaterRes.data.xmlReconciliation.status, 'MATCHED');
+
+    const addBillLaterRes = await api(`/invoices/${onlyPrimary.id}/bill`, {
+      method: 'PUT',
+      body: {
+        bill: {
+          sellerName: 'Công ty mẫu A',
+          sellerTaxCode: '6000518360',
+          items: [{ description: 'Phân bón', quantity: '10', unitPrice: '10500' }],
+        },
+      },
+    });
+    assert.equal(addBillLaterRes.r.status, 200);
+    const afterLaterAttachments = (await api('/invoices/' + onlyPrimary.id)).data;
+    assert.equal(afterLaterAttachments.xmlReconciliation.status, 'MATCHED');
+    assert.equal(afterLaterAttachments.billReconciliation.status, 'MATCHED');
+
+    // Tiếp nhận cặp PDF/chính + XML sai lệch -> tự phát hiện MISMATCHED
+    const mismatchedXml = xml.replace('<TgTTTBSo>105000</TgTTTBSo>', '<TgTTTBSo>109000</TgTTTBSo>');
+    const previewForm = new FormData();
+    previewForm.append('file', new Blob([mismatchedXml], { type: 'application/xml' }), 'ref.xml');
+    const previewRes = await api('/xml/preview', { method: 'POST', body: previewForm });
+    assert.equal(previewRes.r.status, 200);
+    assert.equal(previewRes.data.data.total, '109000');
+    assert.equal(previewRes.data.duplicate.seller_tax_code || Boolean(previewRes.data.duplicate), true);
+
+    const pairedUpload = new FormData();
+    const primaryXml = xml
+      .replace('<SHDon>00002924</SHDon>', '<SHDon>00002999</SHDon>');
+    pairedUpload.append('file', new Blob([primaryXml], { type: 'application/xml' }), 'primary.xml');
+    pairedUpload.append(
+      'xmlFile',
+      new Blob([mismatchedXml.replace('<SHDon>00002924</SHDon>', '<SHDon>00002999</SHDon>')], {
+        type: 'application/xml',
+      }),
+      'ref-2999.xml',
+    );
+    const pairedCreated = await api('/invoices', { method: 'POST', body: pairedUpload });
+    assert.equal(pairedCreated.r.status, 202);
+    let paired = await ready(pairedCreated.data.id);
+    assert.equal(paired.processing_state, 'ready', paired.processing_error);
+    assert.equal(paired.xmlReference.data.number, '00002999');
+    assert.equal(paired.xmlReconciliation.status, 'MISMATCHED');
+
+    // Sai lệch PDF-XML chặn gửi xét duyệt
+    const blockedSubmit = await api(`/invoices/${paired.id}/review`, {
+      method: 'POST',
+      body: { action: 'submit', reason: '', version: paired.data_version },
+    });
+    assert.equal(blockedSubmit.r.status, 409);
+    assert.equal(blockedSubmit.data.error.code, 'XML_RECONCILIATION_MISMATCH');
+
+    // Thay thế XML tham chiếu để khớp dữ liệu chính -> giữ nguyên dữ liệu chính, cập nhật xml_version và tự đối chiếu lại -> MATCHED
+    const matchingRefForm = new FormData();
+    matchingRefForm.append('file', new Blob([primaryXml], { type: 'application/xml' }), 'ref-match.xml');
+    matchingRefForm.append('version', String(paired.data_version));
+    const replacedXml = await api(`/invoices/${paired.id}/xml`, {
+      method: 'PUT',
+      body: matchingRefForm,
+    });
+    assert.equal(replacedXml.r.status, 200);
+    assert.equal(replacedXml.data.xmlReference.version, 2);
+    assert.equal(replacedXml.data.xmlReconciliation.status, 'MATCHED');
+
+    // Không cần bill mua hàng vẫn gửi xét duyệt được sau khi PDF-XML MATCHED
+    const allowedSubmit = await api(`/invoices/${paired.id}/review`, {
+      method: 'POST',
+      body: { action: 'submit', reason: '', version: paired.data_version },
+    });
+    assert.equal(allowedSubmit.r.status, 200);
+    assert.equal(allowedSubmit.data.state, 'pending');
+    const reopened = await api(`/invoices/${paired.id}/review`, {
+      method: 'POST',
+      body: { action: 'reopen', reason: '', version: paired.data_version },
+    });
+    assert.equal(reopened.r.status, 200);
+
+    // Gỡ bill khỏi hồ sơ ở bản nháp
+    const removeBillRes = await api(`/invoices/${createdWithBill.data.id}/bill`, {
+      method: 'DELETE',
+    });
+    assert.equal(removeBillRes.r.status, 200);
+    assert.equal((await api('/invoices/' + createdWithBill.data.id)).data.purchaseBill, null);
+
+    // Phiên SmartBill Connector: bảo vệ Origin, sai hóa đơn, thành công + tái sử dụng MST, chống replay
+    const sessionRes = await api(`/invoices/${paired.id}/connector-sessions`, { method: 'POST' });
+    assert.equal(sessionRes.r.status, 201);
+    const { token } = sessionRes.data;
+
+    assert.equal(
+      (
+        await api('/connector/submissions', {
+          method: 'POST',
+          auth: false,
+          origin: 'https://untrusted.example',
+          body: { token, payload: {} },
+        })
+      ).r.status,
+      403,
+    );
+
+    const wrongIdentityPayload = {
+      capturedAt: new Date().toISOString(),
+      page: { url: 'https://hoadondientu.gdt.gov.vn/', verificationTimestampText: '29/11/2026 02:00:00' },
+      xmlSupplied: {
+        sellerTaxCode: '6000518360',
+        invoiceSymbol: 'C26THT',
+        invoiceNumber: '00001111',
+        totalAmountText: '105.000',
+      },
+      portalReturned: {
+        issuanceAndCodeStatus: 'Hóa đơn đã được cấp mã của cơ quan thuế.',
+        sellerTaxpayer: { taxCode: '6000518360', activityStatus: 'NNT đang hoạt động' },
+      },
+    };
+    const mismatchSubmit = await api('/connector/submissions', {
+      method: 'POST',
+      auth: false,
+      origin: 'moz-extension://test-extension-id',
+      body: { token, payload: wrongIdentityPayload },
+    });
+    assert.equal(mismatchSubmit.r.status, 422);
+    assert.equal(mismatchSubmit.data.error.code, 'CONNECTOR_IDENTITY_MISMATCH');
+
+    const sessionRes2 = await api(`/invoices/${paired.id}/connector-sessions`, { method: 'POST' });
+    assert.equal(sessionRes2.r.status, 201);
+    const validPayload = {
+      capturedAt: new Date().toISOString(),
+      page: {
+        url: 'https://hoadondientu.gdt.gov.vn/',
+        title: 'Tra cứu hóa đơn',
+        verificationTimestampText: '29/11/2026 02:05:00',
+      },
+      xmlSupplied: {
+        sellerTaxCode: '6000518360',
+        invoiceSymbol: 'C26THT',
+        invoiceNumber: '00002999',
+        totalAmountText: '105.000',
+      },
+      portalReturned: {
+        issuanceAndCodeStatus: 'Hóa đơn đã được cấp mã của cơ quan thuế.',
+        sellerTaxpayer: {
+          taxCode: '6000518360',
+          name: 'Công ty mẫu A',
+          activityStatus: 'NNT đang hoạt động',
+        },
+      },
+    };
+    const okSub = await api('/connector/submissions', {
+      method: 'POST',
+      auth: false,
+      origin: 'moz-extension://test-extension-id',
+      body: { token: sessionRes2.data.token, payload: validPayload },
+    });
+    assert.equal(okSub.r.status, 200);
+    assert.equal(okSub.data.xmlPortalOutcome, 'MATCH');
+    assert.equal(okSub.data.companyOutcome, 'FOUND');
+
+    // Dùng lại token cũ -> 409
+    const reuseRes = await api('/connector/submissions', {
+      method: 'POST',
+      auth: false,
+      origin: 'moz-extension://test-extension-id',
+      body: { token: sessionRes2.data.token, payload: validPayload },
+    });
+    assert.equal(reuseRes.r.status, 409);
+    assert.equal(reuseRes.data.error.code, 'CONNECTOR_SESSION_USED');
+
+    // Tạo phiên mới nhưng gửi lại ảnh chụp y hệt timestamp cũ -> chống replay 409
+    const sessionRes3 = await api(`/invoices/${paired.id}/connector-sessions`, { method: 'POST' });
+    const replayRes = await api('/connector/submissions', {
+      method: 'POST',
+      auth: false,
+      origin: 'moz-extension://test-extension-id',
+      body: { token: sessionRes3.data.token, payload: validPayload },
+    });
+    assert.equal(replayRes.r.status, 409);
+    assert.equal(replayRes.data.error.code, 'CONNECTOR_REPLAY_DETECTED');
 
     assert.equal((await api('/auth/logout', { method: 'POST' })).r.status, 200);
     assert.equal((await api('/auth/me')).r.status, 401);

@@ -1,7 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import { pool } from '../src/config/database.js';
 try {
-  for (const name of ['001_initial.sql', '002_purchase_bills_reconciliation.sql']) {
+  for (const name of [
+    '001_initial.sql',
+    '002_purchase_bills_reconciliation.sql',
+    '003_xml_reconciliation_and_connector.sql',
+  ]) {
     await pool.query(await readFile(new URL(`../db/${name}`, import.meta.url), 'utf8'));
   }
   console.log('Đã tạo schema SmartBill.');
