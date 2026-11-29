@@ -4,6 +4,7 @@ import { extractXML } from '../src/services/extract.service.js';
 import {
   extractPdfSupplementaryFields,
   reconcilePdfWithXml,
+  reconcileXmlWithPortal,
 } from '../src/services/xml-reconciliation.service.js';
 import { reviewPolicy } from '../src/services/invoice-data.service.js';
 
@@ -223,4 +224,183 @@ test('reviewPolicy enforces XML reconciliation gates and keeps extension_dom dis
       ),
     (e) => e.code === 'SOURCE_MISMATCH',
   );
+});
+
+test('reconcilePdfWithXml never backfills missing PDF fields from XML and matches zero-discount POS invoices', () => {
+  const xml = extractXML(posXml);
+  const pdfData = {
+    invoiceType: 'pos_sales',
+    sellerTaxCode: '068096003702',
+    sellerName: 'Hộ Kinh Doanh Mẫu',
+    sellerAddress: '',
+    buyerTaxCode: '',
+    buyerName: '',
+    buyerAddress: '',
+    symbol: '2C26MYY',
+    number: '',
+    date: '2026-10-15',
+    paymentMethod: '',
+    currency: 'VND',
+    subtotal: '',
+    discountAmount: '',
+    taxRate: '',
+    taxAmount: '',
+    total: '216144',
+    items: [
+      {
+        position: 1,
+        description: 'Dịch vụ ăn uống',
+        unit: '',
+        quantity: '1',
+        unitPrice: '216144',
+        amount: '216144',
+        taxRate: '',
+        taxAmount: '',
+      },
+    ],
+  };
+
+  const rec = reconcilePdfWithXml({
+    pdfData,
+    rawText: 'HÓA ĐƠN BÁN HÀNG\nMã CQT: M2-26-ABCD1234',
+    xmlData: xml.data,
+    xmlExtras: xml.metadata.xmlExtras,
+  });
+
+  // PDF data remains untouched (missing invoice number is NOT filled from XML)
+  assert.equal(pdfData.number, '');
+  assert.equal(rec.status, 'INSUFFICIENT_DATA');
+  assert.equal(rec.fields.find((f) => f.key === 'number').status, 'missing');
+  assert.equal(rec.fields.find((f) => f.key === 'number').pdfValue, '');
+  assert.equal(rec.fields.find((f) => f.key === 'number').xmlValue, '00004570');
+  assert.equal(rec.fields.find((f) => f.key === 'taxAuthorityCode').status, 'matched');
+});
+
+test('reconcilePdfWithXml flags missing applicable item columns and ignores benign KKKNT zero taxAmount', () => {
+  const kkkntXml = vatXml
+    .replace('<TSuat>5%</TSuat><TThue>490000</TThue>', '<TSuat>KKKNT</TSuat><TThue>0.000000</TThue>')
+    .replace('<TgTThue>490000</TgTThue>', '<TgTThue>0</TgTThue>')
+    .replace('<TgTTTBSo>10290000</TgTTTBSo>', '<TgTTTBSo>9800000</TgTTTBSo>');
+  const xml = extractXML(kkkntXml);
+  const pdfBase = {
+    invoiceType: 'vat',
+    sellerTaxCode: '6001621201',
+    sellerName: 'Công ty Cà Phê Mẫu',
+    sellerAddress: 'Đắk Lắk',
+    buyerTaxCode: '6001396732',
+    buyerName: 'Công ty Mua Mẫu',
+    buyerAddress: 'TP HCM',
+    symbol: '1C26THH',
+    number: '28',
+    date: '2026-08-06',
+    paymentMethod: 'TM/CK',
+    currency: 'VND',
+    subtotal: '9800000',
+    discountAmount: '',
+    taxRate: 'KKKNT',
+    taxAmount: '0',
+    total: '9800000',
+    items: [
+      {
+        position: 1,
+        description: 'Cà phê nhân xô',
+        unit: 'kg',
+        quantity: '100',
+        unitPrice: '98000',
+        amount: '9800000',
+        taxRate: 'KKKNT',
+        taxAmount: '',
+      },
+    ],
+  };
+  const cleanRec = reconcilePdfWithXml({
+    pdfData: pdfBase,
+    rawText: 'Mẫu số: 1',
+    xmlData: xml.data,
+    xmlExtras: xml.metadata.xmlExtras,
+  });
+  assert.equal(cleanRec.status, 'MATCHED');
+  assert.equal(cleanRec.items[0].status, 'matched');
+  assert.equal(cleanRec.summary.unresolvedApplicable, 0);
+
+  const missingUnitPdf = {
+    ...pdfBase,
+    items: [{ ...pdfBase.items[0], unit: '', quantity: '' }],
+  };
+  const incompleteRec = reconcilePdfWithXml({
+    pdfData: missingUnitPdf,
+    rawText: 'Mẫu số: 1',
+    xmlData: xml.data,
+    xmlExtras: xml.metadata.xmlExtras,
+  });
+  assert.equal(incompleteRec.items[0].status, 'missing');
+  assert.ok(incompleteRec.summary.unresolvedApplicable >= 1);
+});
+
+test('reconcileXmlWithPortal handles truncated addresses, company abbreviations, displayed totals, and true mismatches', () => {
+  const xml = extractXML(vatXml);
+  const res = reconcileXmlWithPortal({
+    xmlData: {
+      ...xml.data,
+      sellerName: 'Công ty TNHH Xuất nhập khẩu Thương mại & Dịch vụ Mẫu',
+      sellerAddress: 'Buôn Kao, Phường Ea Kao, Tỉnh Đắk Lắk, Việt Nam',
+      buyerAddress: 'Số 24 Hùng Vương, Quận 1, TP HCM',
+    },
+    xmlSupplied: {
+      totalAmountText: '10.290.000',
+      invoiceSymbol: 'C26THH',
+      invoiceNumber: '00000028',
+      sellerTaxCode: '6001621201',
+    },
+    portalReturned: {
+      verifiedByPortalResponse: true,
+      totalAmountText: null,
+      issueDateText: '06/08/2026',
+      sellerTaxpayer: {
+        taxCode: '6001621201',
+        name: 'Cty Trách nhiệm hữu hạn XNK TM và DV Mẫu',
+        address: 'Buôn Kao',
+      },
+      buyerTaxpayer: {
+        taxCode: '6001396732',
+        name: 'Công ty Mua Mẫu',
+        address: '123 Lê Lợi, TP Đà Nẵng',
+      },
+    },
+  });
+  assert.equal(res.status, 'MISMATCHED');
+  assert.equal(res.fields.find((f) => f.key === 'sellerName').status, 'matched');
+  assert.equal(res.fields.find((f) => f.key === 'sellerAddress').status, 'insufficient_data');
+  assert.equal(res.fields.find((f) => f.key === 'buyerAddress').status, 'mismatched');
+  const totalField = res.fields.find((f) => f.key === 'total');
+  assert.equal(totalField.status, 'matched');
+  assert.equal(totalField.provenance, 'portal_displayed');
+  assert.equal(totalField.independentlyVerified, false);
+  assert.equal(totalField.capturedValue, '10290000');
+
+  // When contradicting buyer address is fixed to truncated prefix, status becomes VERIFIED
+  const verifiedRes = reconcileXmlWithPortal({
+    xmlData: {
+      ...xml.data,
+      sellerAddress: 'Buôn Kao, Phường Ea Kao, Tỉnh Đắk Lắk, Việt Nam',
+      buyerAddress: 'Số 24 Hùng Vương, Quận 1, TP HCM',
+    },
+    xmlSupplied: {
+      totalAmountText: '10.290.000',
+      invoiceSymbol: 'C26THH',
+      invoiceNumber: '00000028',
+    },
+    portalReturned: {
+      verifiedByPortalResponse: true,
+      totalAmountText: null,
+      issueDateText: '06/08/2026',
+      sellerTaxpayer: { taxCode: '6001621201', name: 'Công ty Cà Phê Mẫu', address: 'Buôn Kao' },
+      buyerTaxpayer: { taxCode: '6001396732', name: 'Công ty Mua Mẫu', address: 'Số 24 Hùng Vương' },
+    },
+  });
+  assert.equal(verifiedRes.status, 'VERIFIED');
+  assert.equal(verifiedRes.summary.schemaVersion, 2);
+  assert.equal(verifiedRes.summary.matched, 8);
+  assert.equal(verifiedRes.summary.insufficientData, 2);
+  assert.equal(verifiedRes.summary.mismatched, 0);
 });

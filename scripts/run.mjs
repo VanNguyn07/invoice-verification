@@ -5,10 +5,10 @@ import { existsSync } from 'node:fs';
 import dotenv from 'dotenv';
 const root = fileURLToPath(new URL('../', import.meta.url));
 dotenv.config({ path: resolve(root, '.env'), quiet: true });
-const ca = resolve(
-  root,
-  process.env.NODE_EXTRA_CA_CERTS || 'certs/globalsign-rsa-ov-ssl-ca-2018.pem',
-);
+const defaultCa = existsSync(resolve(root, 'certs/tax-portal-ca-bundle.pem'))
+  ? 'certs/tax-portal-ca-bundle.pem'
+  : 'certs/globalsign-rsa-ov-ssl-ca-2018.pem';
+const ca = resolve(root, process.env.NODE_EXTRA_CA_CERTS || defaultCa);
 if (!existsSync(ca)) {
   console.error('Không tìm thấy tệp CA. Kiểm tra certs/ hoặc NODE_EXTRA_CA_CERTS.');
   process.exit(1);

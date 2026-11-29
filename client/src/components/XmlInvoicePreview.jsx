@@ -29,7 +29,84 @@ const columns = [
   'Thuế suất',
 ];
 
-export default function XmlInvoicePreview({ data, fields = {}, processing }) {
+function SignatureBlock({ portalCheck, hasSupersededPortal }) {
+  const portalReturned = portalCheck?.result?.portalReturned;
+  const dsig = portalReturned?.digitalSignatures;
+
+  if (!portalCheck) {
+    return (
+      <div className="col-span-2 mt-4 rounded-lg border border-stone-300 bg-stone-50 px-3 py-2.5 text-center text-stone-600">
+        <p className="font-sans text-xs font-medium text-stone-700">
+          {hasSupersededPortal
+            ? 'Tệp XML đã được thay thế — cần kiểm tra lại trên Cổng thuế.'
+            : 'Chưa có kết quả chữ ký số từ Cổng thuế.'}
+        </p>
+      </div>
+    );
+  }
+
+  if (!dsig?.available) {
+    return (
+      <div className="col-span-2 mt-4 rounded-lg border border-stone-300 bg-stone-50 px-3 py-2.5 text-left">
+        <p className="font-sans text-xs font-semibold text-stone-800">
+          Cổng thuế không ghi nhận chữ ký số trên hóa đơn này
+        </p>
+        <p className="mt-1 font-sans text-[11px] text-stone-500">
+          Trạng thái hiển thị theo phản hồi của Cổng thuế, không phải xác minh mật mã tệp XML.
+        </p>
+      </div>
+    );
+  }
+
+  const sellerSig = dsig.seller || {};
+  const buyerSig = dsig.buyer || null;
+  const isInvalid = sellerSig.statusValid === false || dsig.crlValid === false;
+  const statusText =
+    sellerSig.statusMessage ||
+    (sellerSig.statusValid === true ? 'Chữ ký số hợp lệ theo Cổng thuế' : 'Có thông tin chữ ký số');
+
+  return (
+    <div
+      className={`col-span-2 mt-4 rounded-lg border px-3.5 py-2.5 text-left font-sans ${
+        isInvalid
+          ? 'border-red-300 bg-red-50/70 text-red-900'
+          : 'border-emerald-300 bg-emerald-50/70 text-emerald-950'
+      }`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-semibold">{statusText}</span>
+        {(portalReturned?.signDateText || portalReturned?.issueDateText) && (
+          <span className="text-[11px] opacity-80">
+            Ngày ký: {portalReturned.signDateText || portalReturned.issueDateText}
+          </span>
+        )}
+      </div>
+      {sellerSig.subject && (
+        <p className="mt-1 text-xs">
+          Người bán ký: <span className="font-medium">{sellerSig.subject}</span>
+        </p>
+      )}
+      {buyerSig?.subject && (
+        <p className="mt-0.5 text-xs">
+          Người mua ký: <span className="font-medium">{buyerSig.subject}</span>
+        </p>
+      )}
+      {dsig.crlStatusText && <p className="mt-0.5 text-[11px] opacity-90">{dsig.crlStatusText}</p>}
+      <p className="mt-1 text-[11px] text-stone-600">
+        Thông tin chữ ký số do Cổng thuế phản hồi (không phải xác minh mật mã độc lập đối với tệp XML).
+      </p>
+    </div>
+  );
+}
+
+export default function XmlInvoicePreview({
+  data,
+  fields = {},
+  extras = {},
+  portalCheck = null,
+  hasSupersededPortal = false,
+  processing,
+}) {
   if (!data) {
     return (
       <p className="px-6 py-14 text-center text-sm text-slate-600">
@@ -74,7 +151,13 @@ export default function XmlInvoicePreview({ data, fields = {}, processing }) {
         <div className="@container border-b border-stone-400 py-2">
           <div className="grid items-center gap-2 @min-[26rem]:grid-cols-[1fr_auto]">
             <div className="min-w-0 text-center">
-              <h2 className="text-base font-bold uppercase sm:text-lg">Hóa đơn giá trị gia tăng</h2>
+              <h2 className="text-base font-bold uppercase sm:text-lg">
+                {extras?.invoiceType === 'sales' ||
+                extras?.invoiceType === 'pos_sales' ||
+                String(fields.formNumber || '')[0] === '2'
+                  ? 'Hóa đơn bán hàng'
+                  : 'Hóa đơn giá trị gia tăng'}
+              </h2>
               <p className="italic">(Bản thể hiện từ hóa đơn điện tử XML)</p>
               {data.date && (
                 <p className="italic">Ngày {data.date.split('-').reverse().join('/')}</p>
@@ -169,9 +252,7 @@ export default function XmlInvoicePreview({ data, fields = {}, processing }) {
             <p className="font-bold">Người bán hàng</p>
             <p className="italic">(Ký, ghi rõ họ tên)</p>
           </div>
-          <p className="col-span-2 mt-4 border-t border-stone-300 pt-2 text-stone-600">
-            Chưa xác minh chữ ký số XML
-          </p>
+          <SignatureBlock portalCheck={portalCheck} hasSupersededPortal={hasSupersededPortal} />
         </footer>
       </article>
     </div>

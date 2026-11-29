@@ -1,6 +1,7 @@
 import Decimal from 'decimal.js';
 import { fail } from '../lib/errors.js';
 export const fields = [
+  'invoiceType',
   'sellerTaxCode',
   'sellerName',
   'sellerAddress',
@@ -13,11 +14,74 @@ export const fields = [
   'paymentMethod',
   'currency',
   'subtotal',
+  'discountAmount',
   'taxRate',
   'taxAmount',
   'total',
 ];
-const decimalFields = new Set(['subtotal', 'taxAmount', 'total']);
+const decimalFields = new Set(['subtotal', 'discountAmount', 'taxAmount', 'total']);
+const VALID_INVOICE_TYPES = new Set(['', 'vat', 'sales', 'pos_vat', 'pos_sales']);
+const TAX_CODE_RE = /^(?:\d{10}(?:-?\d{3})?|\d{12})$/;
+const SYMBOL_RE = /^[1-6]?[CK][A-Z0-9]{5}$/;
+
+const foldText = (s) =>
+  String(s || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase();
+
+export const INVOICE_TYPE_LABELS = {
+  vat: 'Hóa đơn GTGT',
+  sales: 'Hóa đơn bán hàng',
+  pos_vat: 'Hóa đơn GTGT (MTT)',
+  pos_sales: 'Hóa đơn bán hàng (MTT)',
+};
+
+/**
+ * Detect Vietnamese invoice category (VAT vs Sales, standard vs POS cash register).
+ */
+export function detectInvoiceType(data = {}, rawText = '') {
+  const explicit = String(data?.invoiceType || '').trim();
+  const symbol = String(data?.symbol || '')
+    .trim()
+    .toUpperCase();
+  const plain = foldText(`${rawText}\n${data?.invoiceTitle || ''}`);
+
+  const formMatch = symbol.match(/^([1-6])(?=[CK])/);
+  const formNumber = formMatch ? formMatch[1] : '';
+  const hasPosSymbol = /^[1-6]?[CK]\d{2}M/.test(symbol);
+  const hasPosCue =
+    hasPosSymbol ||
+    /may tinh tien|khoi tao tu may tinh tien|\bm[1-6]-\d{2}-/.test(plain);
+  const hasSalesCue = /hoa don ban hang|sales invoice/.test(plain);
+  const hasVatCue = /hoa don gia tri gia tang|vat invoice/.test(plain);
+
+  let type = explicit;
+  if (!type || !VALID_INVOICE_TYPES.has(type)) {
+    const isSales =
+      hasSalesCue ||
+      (!hasVatCue && formNumber === '2') ||
+      (!hasVatCue &&
+        !String(data?.subtotal || '').trim() &&
+        !String(data?.taxRate || '').trim() &&
+        !String(data?.taxAmount || '').trim() &&
+        Boolean(String(data?.total || '').trim()) &&
+        hasPosSymbol);
+    const isPos = hasPosCue;
+    type = isSales ? (isPos ? 'pos_sales' : 'sales') : isPos ? 'pos_vat' : 'vat';
+  }
+
+  return {
+    type,
+    isSales: type === 'sales' || type === 'pos_sales',
+    isPos: type === 'pos_vat' || type === 'pos_sales',
+    formNumber: formNumber || (type === 'sales' || type === 'pos_sales' ? '2' : '1'),
+    label: INVOICE_TYPE_LABELS[type] || INVOICE_TYPE_LABELS.vat,
+  };
+}
+
 export function canonicalNumber(value) {
   if (value === '' || value == null) return '';
   const s = String(value).trim();
@@ -29,16 +93,23 @@ export function canonicalNumber(value) {
   return new Decimal(s).toFixed();
 }
 export function parseLocalNumber(value) {
-  if (!value) return '';
-  let s = String(value).replace(/[^\d.,-]/g, '');
+  if (value === '' || value == null) return '';
+  let s = String(value)
+    .trim()
+    .replace(/\u00a0/g, '')
+    .replace(/(?:vnđ|vnd|đ)/gi, '');
+  if (/^\d+(?:\s+\d{3})+(?:[.,]\d+)?$/.test(s)) s = s.replace(/\s+/g, '');
+  s = s.replace(/[^\d.,-]/g, '');
   if (!s || s === '-') return '';
   if (s.includes(',') && s.includes('.'))
     s =
       s.lastIndexOf(',') > s.lastIndexOf('.')
         ? s.replace(/\./g, '').replace(',', '.')
         : s.replace(/,/g, '');
-  else if (s.includes(',')) s = s.replace(',', '.');
-  else if (s.includes('.') && /^-?\d{1,3}(?:\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+  else if (s.includes(',')) {
+    if (/^-?\d{1,3}(?:,\d{3}){2,}$/.test(s)) s = s.replace(/,/g, '');
+    else s = s.replace(',', '.');
+  } else if (s.includes('.') && /^-?\d{1,3}(?:\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
   try {
     return new Decimal(s).toFixed();
   } catch {
@@ -67,6 +138,7 @@ export function sanitizeInvoice(body) {
   }
   out.symbol = out.symbol.toUpperCase();
   out.currency = out.currency || 'VND';
+  if (!VALID_INVOICE_TYPES.has(out.invoiceType)) fail('Loại hóa đơn không hợp lệ.');
   if (!Array.isArray(body.items) || body.items.length > 300)
     fail('Danh sách dòng hàng không hợp lệ, tối đa 300 dòng.');
   out.items = body.items.map((it, i) => {
@@ -91,23 +163,29 @@ export function sanitizeInvoice(body) {
 export function validateInvoice(data, { duplicate = false } = {}) {
   const findings = [];
   const add = (severity, code, field, message) => findings.push({ severity, code, field, message });
+  const typeInfo = detectInvoiceType(data);
+  const isSales = typeInfo.isSales;
   const required = {
-    sellerTaxCode: 'MST người bán',
+    sellerTaxCode: 'MST / CCCD người bán',
     sellerName: 'Tên người bán',
     symbol: 'Ký hiệu hóa đơn',
     number: 'Số hóa đơn',
     date: 'Ngày hóa đơn',
-    subtotal: 'Cộng tiền hàng',
-    taxAmount: 'Tiền thuế',
+    ...(isSales ? {} : { subtotal: 'Cộng tiền hàng', taxAmount: 'Tiền thuế' }),
     total: 'Tổng thanh toán',
   };
   for (const [f, label] of Object.entries(required))
     if (!data[f]) add('error', 'REQUIRED', f, `Cần kiểm tra và bổ sung ${label.toLowerCase()}.`);
   for (const f of ['sellerTaxCode', 'buyerTaxCode'])
-    if (data[f] && !/^\d{10}(?:-?\d{3})?$/.test(data[f]))
-      add('error', 'TAX_CODE_FORMAT', f, 'MST cần 10 chữ số hoặc MST chi nhánh 13 chữ số.');
-  if (data.symbol && !/^1?[CK][A-Z0-9]{5}$/.test(data.symbol))
-    add('error', 'SYMBOL_FORMAT', 'symbol', 'Ký hiệu GTGT cần dạng C26THH hoặc 1C26THH.');
+    if (data[f] && !TAX_CODE_RE.test(data[f]))
+      add('error', 'TAX_CODE_FORMAT', f, 'MST/CCCD cần 10, 12 chữ số hoặc MST chi nhánh 13 chữ số.');
+  if (data.symbol && !SYMBOL_RE.test(data.symbol))
+    add(
+      'error',
+      'SYMBOL_FORMAT',
+      'symbol',
+      'Ký hiệu hóa đơn cần dạng 1C26THH, 2C26MYY hoặc C26THH.',
+    );
   if (data.number && !/^\d{1,8}$/.test(data.number))
     add('error', 'NUMBER_FORMAT', 'number', 'Số hóa đơn cần từ 1 đến 8 chữ số.');
   else if (data.number && new Decimal(data.number).isZero())
@@ -117,18 +195,43 @@ export function validateInvoice(data, { duplicate = false } = {}) {
   if (data.date && data.date > new Date().toISOString().slice(0, 10))
     add('warning', 'FUTURE_DATE', 'date', 'Ngày hóa đơn ở tương lai. Cần đối chiếu lại tài liệu.');
   const tolerance = new Decimal(2);
-  if (
-    data.subtotal &&
-    data.taxAmount &&
-    data.total &&
-    new Decimal(data.subtotal).plus(data.taxAmount).minus(data.total).abs().gt(tolerance)
-  )
-    add(
-      'error',
-      'TOTAL_MISMATCH',
-      'total',
-      'Tổng thanh toán không bằng cộng tiền hàng và tiền thuế (sai lệch vượt 2 VND).',
-    );
+  const discount = data.discountAmount ? new Decimal(data.discountAmount) : new Decimal(0);
+  if (isSales) {
+    if (data.taxAmount && new Decimal(data.taxAmount).gt(0))
+      add(
+        'warning',
+        'SALES_INVOICE_HAS_TAX',
+        'taxAmount',
+        'Hóa đơn bán hàng thông thường không tách tiền thuế GTGT. Kiểm tra lại loại hóa đơn.',
+      );
+    if (data.subtotal && data.total) {
+      const sub = new Decimal(data.subtotal);
+      const tot = new Decimal(data.total);
+      const directOk = sub.minus(tot).abs().lte(tolerance);
+      const discountedOk = discount.gt(0) && sub.minus(discount).minus(tot).abs().lte(tolerance);
+      if (!directOk && !discountedOk)
+        add(
+          'error',
+          'TOTAL_MISMATCH',
+          'total',
+          'Tổng thanh toán không khớp với cộng tiền bán hàng (sai lệch vượt 2 VND).',
+        );
+    }
+  } else if (data.subtotal && data.taxAmount && data.total) {
+    const sub = new Decimal(data.subtotal);
+    const tax = new Decimal(data.taxAmount);
+    const tot = new Decimal(data.total);
+    const directOk = sub.plus(tax).minus(tot).abs().lte(tolerance);
+    const discountedOk =
+      discount.gt(0) && sub.minus(discount).plus(tax).minus(tot).abs().lte(tolerance);
+    if (!directOk && !discountedOk)
+      add(
+        'error',
+        'TOTAL_MISMATCH',
+        'total',
+        'Tổng thanh toán không bằng cộng tiền hàng và tiền thuế (sai lệch vượt 2 VND).',
+      );
+  }
   if (!data.items.length)
     add(
       'warning',
@@ -158,13 +261,18 @@ export function validateInvoice(data, { duplicate = false } = {}) {
         `Dòng ${i + 1}: số lượng × đơn giá khác thành tiền; có thể do làm tròn hoặc chiết khấu, cần kiểm tra.`,
       );
   }
-  if (data.items.length && data.items.every((i) => i.amount) && data.subtotal) {
+  const itemsComparisonTarget = data.subtotal || (isSales ? data.total : '');
+  const itemsComparisonField = data.subtotal ? 'subtotal' : 'total';
+  if (data.items.length && data.items.every((i) => i.amount) && itemsComparisonTarget) {
     const sum = data.items.reduce((s, i) => s.plus(i.amount), new Decimal(0));
-    if (sum.minus(data.subtotal).abs().gt(tolerance))
+    const target = new Decimal(itemsComparisonTarget);
+    const directOk = sum.minus(target).abs().lte(tolerance);
+    const discountedOk = discount.gt(0) && sum.minus(discount).minus(target).abs().lte(tolerance);
+    if (!directOk && !discountedOk)
       add(
         'warning',
         'SUBTOTAL_MISMATCH',
-        'subtotal',
+        itemsComparisonField,
         'Tổng thành tiền các dòng khác cộng tiền hàng. Kiểm tra chiết khấu hoặc phí chưa được mô hình hóa.',
       );
   }
@@ -215,7 +323,7 @@ export function validateInvoice(data, { duplicate = false } = {}) {
 }
 export const querySnapshot = (d) => ({
   taxCode: d.sellerTaxCode,
-  symbol: d.symbol.replace(/^1(?=[CK])/, '').toUpperCase(),
+  symbol: d.symbol.replace(/^[1-6](?=[CK])/, '').toUpperCase(),
   number: d.number.replace(/^0+(?=\d)/, ''),
   total: d.total,
 });

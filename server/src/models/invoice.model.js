@@ -3,6 +3,7 @@ import { pool } from '../config/database.js';
 import * as billModel from './bill.model.js';
 import * as xmlModel from './xml.model.js';
 import { computeReconciliationState } from '../services/bill.service.js';
+import { reconcileXmlWithPortal } from '../services/xml-reconciliation.service.js';
 export async function audit(c, userId, invoiceId, action, details = {}) {
   await c.query(
     'INSERT INTO audit_logs(id,user_id,invoice_id,action,details) VALUES($1,$2,$3,$4,$5)',
@@ -40,7 +41,7 @@ export async function duplicate(c, id, data) {
   return (
     (
       await c.query(
-        "SELECT 1 FROM invoices WHERE id<>$1 AND owner_id=(SELECT owner_id FROM invoices WHERE id=$1) AND seller_tax_code=$2 AND regexp_replace(invoice_symbol,'^1(?=[CK])','')=regexp_replace($3,'^1(?=[CK])','') AND ltrim(invoice_number,'0')=ltrim($4,'0') LIMIT 1",
+        "SELECT 1 FROM invoices WHERE id<>$1 AND owner_id=(SELECT owner_id FROM invoices WHERE id=$1) AND seller_tax_code=$2 AND regexp_replace(invoice_symbol,'^[1-6](?=[CK])','')=regexp_replace($3,'^[1-6](?=[CK])','') AND ltrim(invoice_number,'0')=ltrim($4,'0') LIMIT 1",
         [id, data.sellerTaxCode, data.symbol, data.number],
       )
     ).rowCount > 0
@@ -136,6 +137,7 @@ export async function detail(id, owner) {
           missing: 0,
           unreadable: 0,
           notApplicable: 0,
+          unresolvedApplicable: 0,
           itemCountPdf: (invoice.data?.items || []).length,
           itemCountXml: (xmlReference.data?.items || []).length,
           matchedItems: 0,
@@ -147,10 +149,33 @@ export async function detail(id, owner) {
         billSnapshot: null,
       }
     : null;
+  const enrichedChecks = checks.rows.map((chk) => {
+    if (
+      chk.kind === 'xml_portal' &&
+      xmlReference &&
+      chk.result?.portalReturned &&
+      chk.result?.portalXmlReconciliation?.summary?.schemaVersion !== 2 &&
+      chk.result?.xmlVersion === xmlReference.version &&
+      chk.result?.xmlSha256 === xmlReference.xml_sha256
+    ) {
+      return {
+        ...chk,
+        result: {
+          ...chk.result,
+          portalXmlReconciliation: reconcileXmlWithPortal({
+            xmlData: xmlReference.data || null,
+            portalReturned: chk.result.portalReturned,
+            xmlSupplied: chk.result.portalDisplayed || chk.result.xmlSupplied || null,
+          }),
+        },
+      };
+    }
+    return chk;
+  });
   return {
     ...invoice,
     findings: findings.rows,
-    checks: checks.rows,
+    checks: enrichedChecks,
     events: events.rows,
     extraction: runs.rows[0] || null,
     purchaseBill,

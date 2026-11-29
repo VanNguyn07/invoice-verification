@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   TriangleAlert,
@@ -9,6 +9,8 @@ import {
   ReceiptText,
   Trash2,
   Upload,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { Alert, Badge, Button, Modal, date, money } from './ui';
 import PurchaseBillForm from './PurchaseBillForm';
@@ -17,14 +19,6 @@ import {
   xmlReconciliationMeta,
   xmlFieldStatusMeta,
 } from '../utils/bill';
-
-const FILTER_OPTIONS = [
-  ['all', 'Tất cả'],
-  ['matched', 'Khớp'],
-  ['mismatched', 'Sai lệch'],
-  ['missing', 'Thiếu / Chưa đọc'],
-  ['not_applicable', 'Không áp dụng'],
-];
 
 const GROUP_LABELS = {
   identity: 'Định danh',
@@ -47,15 +41,24 @@ export function ReconciliationBanner({ state, onOpenTab, onOpenBillModal }) {
   const hasBillWarning =
     billRec && ['AMOUNT_MISMATCH', 'SELLER_TAX_CODE_MISMATCH'].includes(billRec.status);
 
+  const mismatchedTotal =
+    (xmlRec?.summary?.mismatched ?? 0) + (xmlRec?.summary?.mismatchedItems ?? 0);
+  const incompleteTotal =
+    (xmlRec?.summary?.missing ?? 0) +
+    (xmlRec?.summary?.unreadable ?? 0) +
+    (xmlRec?.summary?.missingItems ?? 0);
+  const attentionTotal = mismatchedTotal + incompleteTotal;
+  const isCleanMatch = xmlRec?.status === 'MATCHED' && attentionTotal === 0;
+
   let boxClass = 'border-slate-200 bg-slate-50/70 text-slate-800';
   let Icon = Info;
-  if (xmlRec?.status === 'MATCHED') {
+  if (isCleanMatch) {
     boxClass = 'border-emerald-200 bg-emerald-50/80 text-emerald-950';
     Icon = CheckCircle2;
   } else if (xmlRec?.status === 'MISMATCHED') {
     boxClass = 'border-red-200 bg-red-50/90 text-red-950';
     Icon = AlertCircle;
-  } else if (xmlRec?.status === 'INSUFFICIENT_DATA') {
+  } else if (xmlRec?.status === 'INSUFFICIENT_DATA' || (xmlRec?.status === 'MATCHED' && attentionTotal > 0)) {
     boxClass = 'border-amber-200 bg-amber-50/80 text-amber-950';
     Icon = TriangleAlert;
   } else if (isProcessing) {
@@ -65,37 +68,47 @@ export function ReconciliationBanner({ state, onOpenTab, onOpenBillModal }) {
 
   return (
     <div
-      className={`mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border px-5 py-4 ${boxClass}`}
+      className={`mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border px-5 py-3.5 ${boxClass}`}
     >
-      <div className="flex min-w-0 flex-1 items-start gap-3">
-        <Icon size={19} className={`mt-0.5 shrink-0 ${isProcessing ? 'animate-spin' : ''}`} />
-        <div className="min-w-0 space-y-1">
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <Icon size={18} className={`shrink-0 ${isProcessing ? 'animate-spin' : ''}`} />
+        <div className="min-w-0 space-y-0.5">
           <div className="flex flex-wrap items-center gap-2">
             {xmlMeta ? (
               <Badge state={xmlRec.status}>{xmlMeta.label}</Badge>
             ) : (
-              <Badge state="pending">Chưa có nguồn đối chiếu</Badge>
+              <span className="text-xs font-semibold text-slate-700">Chưa có tệp XML đối chiếu</span>
             )}
-            {xmlRec?.summary && xmlRec.status !== 'PENDING' && (
-              <span className="text-xs font-medium">
-                {xmlRec.summary.matched}/{xmlRec.summary.totalFields} trường khớp ·{' '}
-                {xmlRec.summary.mismatched} sai lệch
+            {isCleanMatch && xmlRec?.summary && (
+              <span className="text-xs text-emerald-900">
+                {xmlRec.summary.matched} trường · {xmlRec.summary.matchedItems} dòng hàng khớp
               </span>
             )}
-            {billRec && (
-              <Badge state={billRec.status}>
-                {reconciliationMeta[billRec.status]?.label || billRec.status}
-              </Badge>
+            {xmlRec?.status === 'MATCHED' && attentionTotal > 0 && (
+              <span className="text-xs font-medium text-amber-900">
+                Thông tin chính khớp · còn {attentionTotal} mục cần chú ý
+              </span>
+            )}
+            {xmlRec?.status === 'MISMATCHED' && (
+              <span className="text-xs font-medium text-red-800">
+                {mismatchedTotal} mục sai lệch
+                {incompleteTotal > 0 ? ` · ${incompleteTotal} mục thiếu dữ liệu` : ''}
+              </span>
+            )}
+            {xmlRec?.status === 'INSUFFICIENT_DATA' && (
+              <span className="text-xs font-medium text-amber-900">
+                {incompleteTotal} mục thiếu dữ liệu
+              </span>
+            )}
+            {!xmlRec && (
+              <span className="text-xs text-slate-500">
+                Bạn vẫn xử lý hồ sơ từ PDF bình thường hoặc bổ sung XML bất kỳ lúc nào.
+              </span>
             )}
           </div>
-          <p className="text-xs leading-5 opacity-90">
-            {xmlMeta
-              ? xmlMeta.description
-              : 'Hồ sơ hiện chỉ có dữ liệu trích xuất từ PDF. Bạn có thể bổ sung tệp XML (khuyến nghị) hoặc bill mua hàng bất kỳ lúc nào mà không cần tải lại PDF.'}
-          </p>
           {hasBillWarning && (
             <p className="text-[11px] text-amber-900">
-              Cảnh báo bổ sung (không chặn luồng chính): {reconciliationMeta[billRec.status]?.description}
+              Bill mua hàng: {reconciliationMeta[billRec.status]?.label}
             </p>
           )}
         </div>
@@ -123,19 +136,19 @@ export function ReconciliationBanner({ state, onOpenTab, onOpenBillModal }) {
               onClick={() => bannerXmlRef.current?.click()}
             >
               <Upload size={14} />
-              Thêm XML tham chiếu
+              Thêm XML
             </Button>
           </>
         )}
         {xmlRec?.status === 'MATCHED' && !invoice?.purchaseBill && onOpenBillModal && (
           <Button type="button" variant="secondary" onClick={onOpenBillModal}>
             <ReceiptText size={14} />
-            Thêm bill tùy chọn
+            Thêm bill mua hàng
           </Button>
         )}
         {onOpenTab && (
           <Button type="button" variant="secondary" onClick={onOpenTab}>
-            Xem chi tiết đối chiếu
+            {xmlRec?.status === 'MISMATCHED' ? 'Xem sai lệch' : 'Xem đối chiếu'}
           </Button>
         )}
       </div>
@@ -143,7 +156,12 @@ export function ReconciliationBanner({ state, onOpenTab, onOpenBillModal }) {
   );
 }
 
-export default function ReconciliationPanel({ state, openBillSignal = 0 }) {
+export default function ReconciliationPanel({
+  state,
+  billModalOpen: controlledBillModalOpen,
+  onOpenBillModal,
+  onCloseBillModal,
+}) {
   const {
     invoice,
     billDraft,
@@ -166,16 +184,12 @@ export default function ReconciliationPanel({ state, openBillSignal = 0 }) {
     replaceXml,
   } = state;
 
-  const [filter, setFilter] = useState('all');
-  const [billModalOpen, setBillModalOpen] = useState(false);
+  const [showAllMatched, setShowAllMatched] = useState(false);
+  const [localBillModalOpen, setLocalBillModalOpen] = useState(false);
   const xmlInputRef = useRef(null);
 
-  useEffect(() => {
-    if (openBillSignal > 0 && invoice.review_state === 'draft') {
-      if (!billDraft) startBill();
-      setBillModalOpen(true);
-    }
-  }, [openBillSignal]);
+  const isControlledBillModal = typeof controlledBillModalOpen === 'boolean';
+  const billModalOpen = isControlledBillModal ? controlledBillModalOpen : localBillModalOpen;
 
   const editable = invoice.review_state === 'draft';
   const xmlRec = invoice.xmlReconciliation;
@@ -185,41 +199,67 @@ export default function ReconciliationPanel({ state, openBillSignal = 0 }) {
   const isBillMismatch =
     billRec && ['AMOUNT_MISMATCH', 'SELLER_TAX_CODE_MISMATCH'].includes(billRec.status);
 
-  const filteredFields = useMemo(() => {
-    const list = xmlRec?.fields || [];
-    if (filter === 'all') return list;
-    if (filter === 'missing') return list.filter((f) => ['missing', 'unreadable'].includes(f.status));
-    return list.filter((f) => f.status === filter);
-  }, [xmlRec, filter]);
+  const attentionFields = useMemo(
+    () =>
+      (xmlRec?.fields || []).filter((f) =>
+        ['mismatched', 'missing', 'unreadable'].includes(f.status),
+      ),
+    [xmlRec],
+  );
+  const matchedFields = useMemo(
+    () => (xmlRec?.fields || []).filter((f) => f.status === 'matched'),
+    [xmlRec],
+  );
+  const attentionItems = useMemo(
+    () => (xmlRec?.items || []).filter((r) => r.status !== 'matched'),
+    [xmlRec],
+  );
+  const matchedItems = useMemo(
+    () => (xmlRec?.items || []).filter((r) => r.status === 'matched'),
+    [xmlRec],
+  );
+
+  const attentionCount = attentionFields.length + attentionItems.length;
+  const isCleanMatch = xmlRec?.status === 'MATCHED' && attentionCount === 0;
+
+  function openBillModal() {
+    if (onOpenBillModal) {
+      onOpenBillModal();
+      return;
+    }
+    if (!billDraft) startBill();
+    setLocalBillModalOpen(true);
+  }
+
+  function closeBillModal() {
+    if (onCloseBillModal) {
+      onCloseBillModal();
+      return;
+    }
+    clearBillDraft();
+    setLocalBillModalOpen(false);
+  }
 
   async function handleBillSubmit(e) {
     e.preventDefault();
     const res = await saveBill();
-    if (res) setBillModalOpen(false);
-  }
-
-  function openBillModal() {
-    if (!billDraft) startBill();
-    setBillModalOpen(true);
-  }
-
-  function closeBillModal() {
-    clearBillDraft();
-    setBillModalOpen(false);
+    if (res) {
+      if (onCloseBillModal) onCloseBillModal();
+      else setLocalBillModalOpen(false);
+    }
   }
 
   return (
     <div className="space-y-6">
-      {/* Khối 1: Đối chiếu tự động PDF - XML */}
+      {/* Khối 1: Đối chiếu tự động PDF & XML */}
       <section className="space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-sm font-semibold text-slate-900">
-              1. Đối chiếu tự động PDF &amp; XML
-            </h2>
-            <p className="mt-1 text-xs leading-5 text-slate-500">
-              Chạy tự động khi trích xuất PDF, lưu sửa dữ liệu PDF hoặc thay thế XML. XML là chuẩn
-              đối chiếu, không ghi đè dữ liệu PDF.
+            <h2 className="text-sm font-semibold text-slate-900">Đối chiếu với tệp XML</h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              {xmlRef
+                ? 'Tự động đối chiếu dữ liệu đọc từ PDF với XML gốc.'
+                : 'Tùy chọn thêm tệp XML để tự động kiểm tra khớp thông tin.'}
             </p>
           </div>
           {editable && (
@@ -250,194 +290,250 @@ export default function ReconciliationPanel({ state, openBillSignal = 0 }) {
         </div>
 
         {!xmlRef ? (
-          <div className="space-y-2 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-5 text-xs leading-6 text-slate-600">
-            <div>
-              <Badge state="pending">Chưa có nguồn đối chiếu</Badge>
-            </div>
-            <p>
-              Hồ sơ được tạo từ PDF và vẫn xử lý, xét duyệt bình thường khi chưa có XML. Bạn có
-              thể bấm <strong>Thêm tệp XML</strong> (khuyến nghị) để hệ thống tự động đối chiếu
-              từng trường mà không cần tải lại PDF.
-            </p>
+          <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-5 text-xs leading-6 text-slate-600">
+            Hồ sơ vẫn xử lý và xét duyệt bình thường chỉ với PDF. Nếu có tệp XML hóa đơn điện tử,
+            bấm <strong>Thêm tệp XML</strong> để kiểm tra nhanh sai lệch.
           </div>
         ) : xmlRec?.status === 'PENDING' ? (
           <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-5 text-xs text-slate-600">
             <LoaderCircle size={16} className="animate-spin text-emerald-700" />
-            Đang trích xuất PDF để đối chiếu tự động với XML v{xmlRef.version}.
+            Đang đọc PDF để đối chiếu tự động với XML…
+          </div>
+        ) : isCleanMatch && !showAllMatched ? (
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
+            <div className="flex items-center gap-3">
+              <CheckCircle2 size={20} className="shrink-0 text-emerald-700" />
+              <div>
+                <p className="text-xs font-semibold text-emerald-950">
+                  Dữ liệu PDF khớp hoàn toàn với XML
+                </p>
+                <p className="mt-0.5 text-xs text-emerald-800">
+                  {matchedFields.length} trường thông tin · {matchedItems.length} dòng hàng hóa
+                  trùng khớp
+                </p>
+              </div>
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setShowAllMatched(true)}
+            >
+              Xem chi tiết ({matchedFields.length + matchedItems.length})
+            </Button>
           </div>
         ) : (
-          <>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {[
-                ['Khớp', xmlRec?.summary?.matched ?? 0, 'text-emerald-800 bg-emerald-50/70'],
-                ['Sai lệch', xmlRec?.summary?.mismatched ?? 0, 'text-red-700 bg-red-50/80'],
-                [
-                  'Thiếu / Chưa đọc',
-                  (xmlRec?.summary?.missing ?? 0) + (xmlRec?.summary?.unreadable ?? 0),
-                  'text-amber-800 bg-amber-50/80',
-                ],
-                ['Không áp dụng', xmlRec?.summary?.notApplicable ?? 0, 'text-slate-600 bg-slate-50'],
-              ].map(([lbl, val, cls]) => (
-                <div key={lbl} className={`rounded-xl border border-slate-100 p-3.5 ${cls}`}>
-                  <div className="text-[11px] opacity-80">{lbl}</div>
-                  <div className="mt-1 font-mono text-lg font-semibold">{val}</div>
+          <div className="space-y-4">
+            {attentionCount > 0 && (
+              <section
+                aria-label="Cần chú ý"
+                className="space-y-4 rounded-xl border border-amber-200 bg-amber-50/35 p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+                    <TriangleAlert size={15} className="shrink-0 text-amber-700" />
+                    <h3>Cần chú ý ({attentionCount} mục)</h3>
+                  </div>
+                  <span className="text-[11px] text-slate-500">
+                    Bao gồm thông tin sai lệch, còn thiếu hoặc chưa đọc được
+                  </span>
                 </div>
-              ))}
-            </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {FILTER_OPTIONS.map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setFilter(key)}
-                  className={`rounded-full px-3 py-1.5 text-xs font-medium transition ${
-                    filter === key
-                      ? 'bg-[#143a29] text-white'
-                      : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            <div className="overflow-x-auto rounded-xl border border-slate-200">
-              <table className="w-full min-w-[640px] text-left text-xs">
-                <thead className="border-b border-slate-200 bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500">
-                  <tr>
-                    <th className="px-4 py-3 font-medium">Trường dữ liệu</th>
-                    <th className="px-4 py-3 font-medium">Dữ liệu PDF</th>
-                    <th className="px-4 py-3 font-medium">Chuẩn XML</th>
-                    <th className="px-4 py-3 font-medium">Trạng thái</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredFields.length === 0 ? (
-                    <tr>
-                      <td colSpan={4} className="px-4 py-6 text-center text-slate-400">
-                        Không có trường nào thuộc bộ lọc đã chọn.
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredFields.map((f) => (
-                      <tr key={f.key} className="border-t border-slate-100 first:border-0">
-                        <td className="px-4 py-3">
-                          <div className="font-medium text-slate-800">{f.label}</div>
-                          <div className="text-[10px] text-slate-400">
-                            {GROUP_LABELS[f.group] || f.group}
-                          </div>
-                        </td>
-                        <td className="max-w-52 break-words px-4 py-3 font-mono text-[11px] text-slate-700">
-                          {f.pdfValue || <span className="text-slate-300">—</span>}
-                        </td>
-                        <td className="max-w-52 break-words px-4 py-3 font-mono text-[11px] text-slate-700">
-                          {f.xmlValue || <span className="text-slate-300">—</span>}
-                        </td>
-                        <td className="px-4 py-3">
-                          <Badge state={f.status}>
-                            {xmlFieldStatusMeta[f.status]?.label || f.status}
-                          </Badge>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-xs font-semibold text-slate-700">
-                  Đối chiếu dòng hàng (PDF: {xmlRec?.summary?.itemCountPdf ?? 0} · XML:{' '}
-                  {xmlRec?.summary?.itemCountXml ?? 0})
-                </h3>
-                <span className="text-[11px] text-slate-400">
-                  XML v{xmlRef.version} · PDF v{invoice.data_version}
-                </span>
-              </div>
-              <div className="overflow-x-auto rounded-xl border border-slate-200">
-                <table className="w-full min-w-[600px] text-left text-xs">
-                  <thead className="border-b border-slate-200 bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500">
-                    <tr>
-                      <th className="px-3 py-2.5 font-medium">#</th>
-                      <th className="px-3 py-2.5 font-medium">Dòng PDF</th>
-                      <th className="px-3 py-2.5 font-medium">Dòng XML</th>
-                      <th className="px-3 py-2.5 font-medium">Trạng thái</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {!(xmlRec?.items || []).length ? (
-                      <tr>
-                        <td colSpan={4} className="px-4 py-5 text-center text-slate-400">
-                          Không có dòng hàng để đối chiếu.
-                        </td>
-                      </tr>
-                    ) : (
-                      xmlRec.items.map((row) => (
-                        <tr key={row.position} className="border-t border-slate-100">
-                          <td className="px-3 py-3 font-mono text-slate-400">{row.position}</td>
-                          <td className="px-3 py-3">
-                            {row.pdfItem ? (
-                              <>
-                                <div className="font-medium text-slate-800">
-                                  {row.pdfItem.description || '—'}
-                                </div>
-                                <div className="mt-0.5 font-mono text-[11px] text-slate-500">
-                                  SL {row.pdfItem.quantity || '—'} × {money(row.pdfItem.unitPrice)} ={' '}
-                                  {money(row.pdfItem.amount)} ₫
-                                </div>
-                              </>
-                            ) : (
-                              <span className="text-slate-300">Thiếu dòng trên PDF</span>
-                            )}
-                          </td>
-                          <td className="px-3 py-3">
-                            {row.xmlItem ? (
-                              <>
-                                <div className="font-medium text-slate-800">
-                                  {row.xmlItem.description || '—'}
-                                </div>
-                                <div className="mt-0.5 font-mono text-[11px] text-slate-500">
-                                  SL {row.xmlItem.quantity || '—'} × {money(row.xmlItem.unitPrice)} ={' '}
-                                  {money(row.xmlItem.amount)} ₫
-                                </div>
-                              </>
-                            ) : (
-                              <span className="text-slate-300">Thiếu dòng trên XML</span>
-                            )}
-                          </td>
-                          <td className="px-3 py-3">
-                            <Badge state={row.status}>
-                              {xmlFieldStatusMeta[row.status]?.label || row.status}
-                            </Badge>
-                            {row.diffs?.length > 0 && (
-                              <p className="mt-1 text-[10px] text-slate-500">
-                                {row.diffs.map((d) => d.label).join(', ')}
-                              </p>
-                            )}
-                          </td>
+                {attentionFields.length > 0 && (
+                  <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                    <table className="w-full min-w-[540px] text-left text-xs">
+                      <thead className="border-b border-slate-200 bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500">
+                        <tr>
+                          <th className="px-4 py-3 font-medium">Trường thông tin</th>
+                          <th className="px-4 py-3 font-medium">Trên PDF</th>
+                          <th className="px-4 py-3 font-medium">Trên XML</th>
+                          <th className="px-4 py-3 font-medium">Trạng thái</th>
                         </tr>
-                      ))
+                      </thead>
+                      <tbody>
+                        {attentionFields.map((f) => (
+                          <tr key={f.key} className="border-t border-slate-100 first:border-0">
+                            <td className="px-4 py-3">
+                              <div className="font-medium text-slate-800">{f.label}</div>
+                              <div className="text-[10px] text-slate-400">
+                                {GROUP_LABELS[f.group] || f.group}
+                              </div>
+                            </td>
+                            <td className="max-w-52 break-words px-4 py-3 font-mono text-[11px] text-slate-700">
+                              {f.pdfValue || <span className="text-slate-300">—</span>}
+                            </td>
+                            <td className="max-w-52 break-words px-4 py-3 font-mono text-[11px] text-slate-700">
+                              {f.xmlValue || <span className="text-slate-300">—</span>}
+                            </td>
+                            <td className="px-4 py-3">
+                              <Badge state={f.status}>
+                                {xmlFieldStatusMeta[f.status]?.label || f.status}
+                              </Badge>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {attentionItems.length > 0 && (
+                  <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                    <table className="w-full min-w-[540px] text-left text-xs">
+                      <thead className="border-b border-slate-200 bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500">
+                        <tr>
+                          <th className="px-3 py-2.5 font-medium">#</th>
+                          <th className="px-3 py-2.5 font-medium">Dòng PDF</th>
+                          <th className="px-3 py-2.5 font-medium">Dòng XML</th>
+                          <th className="px-3 py-2.5 font-medium">Trạng thái</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {attentionItems.map((row) => (
+                          <tr key={row.position} className="border-t border-slate-100 first:border-0">
+                            <td className="px-3 py-3 font-mono text-slate-400">{row.position}</td>
+                            <td className="px-3 py-3">
+                              {row.pdfItem ? (
+                                <>
+                                  <div className="font-medium text-slate-800">
+                                    {row.pdfItem.description || '—'}
+                                  </div>
+                                  <div className="mt-0.5 font-mono text-[11px] text-slate-500">
+                                    SL {row.pdfItem.quantity || '—'} × {money(row.pdfItem.unitPrice)} ={' '}
+                                    {money(row.pdfItem.amount)} ₫
+                                  </div>
+                                </>
+                              ) : (
+                                <span className="text-slate-400">Thiếu trên PDF</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-3">
+                              {row.xmlItem ? (
+                                <>
+                                  <div className="font-medium text-slate-800">
+                                    {row.xmlItem.description || '—'}
+                                  </div>
+                                  <div className="mt-0.5 font-mono text-[11px] text-slate-500">
+                                    SL {row.xmlItem.quantity || '—'} × {money(row.xmlItem.unitPrice)} ={' '}
+                                    {money(row.xmlItem.amount)} ₫
+                                  </div>
+                                </>
+                              ) : (
+                                <span className="text-slate-400">Thiếu trên XML</span>
+                              )}
+                            </td>
+                            <td className="px-3 py-3">
+                              <Badge state={row.status}>
+                                {xmlFieldStatusMeta[row.status]?.label || row.status}
+                              </Badge>
+                              {row.diffs?.length > 0 && (
+                                <p className="mt-1 text-[10px] text-slate-500">
+                                  {row.diffs.map((d) => d.label).join(', ')}
+                                </p>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {(matchedFields.length > 0 || matchedItems.length > 0) && (
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  aria-expanded={showAllMatched}
+                  onClick={() => setShowAllMatched((v) => !v)}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-800 hover:underline"
+                >
+                  {showAllMatched ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                  {showAllMatched
+                    ? 'Thu gọn các mục đã khớp'
+                    : `Xem các mục đã khớp (${matchedFields.length} trường · ${matchedItems.length} dòng hàng)`}
+                </button>
+
+                {showAllMatched && (
+                  <div className="space-y-4">
+                    {matchedFields.length > 0 && (
+                      <div className="overflow-x-auto rounded-xl border border-slate-200">
+                        <table className="w-full min-w-[540px] text-left text-xs">
+                          <thead className="border-b border-slate-200 bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500">
+                            <tr>
+                              <th className="px-4 py-3 font-medium">Trường thông tin</th>
+                              <th className="px-4 py-3 font-medium">Trên PDF</th>
+                              <th className="px-4 py-3 font-medium">Trên XML</th>
+                              <th className="px-4 py-3 font-medium">Kết quả</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {matchedFields.map((f) => (
+                              <tr key={f.key} className="border-t border-slate-100 first:border-0">
+                                <td className="px-4 py-3 font-medium text-slate-800">{f.label}</td>
+                                <td className="max-w-52 break-words px-4 py-3 font-mono text-[11px] text-slate-700">
+                                  {f.pdfValue || '—'}
+                                </td>
+                                <td className="max-w-52 break-words px-4 py-3 font-mono text-[11px] text-slate-700">
+                                  {f.xmlValue || '—'}
+                                </td>
+                                <td className="px-4 py-3">
+                                  <Badge state="matched">Khớp</Badge>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
                     )}
-                  </tbody>
-                </table>
+
+                    {matchedItems.length > 0 && (
+                      <div className="overflow-x-auto rounded-xl border border-slate-200">
+                        <table className="w-full min-w-[540px] text-left text-xs">
+                          <thead className="border-b border-slate-200 bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500">
+                            <tr>
+                              <th className="px-3 py-2.5 font-medium">#</th>
+                              <th className="px-3 py-2.5 font-medium">Dòng hàng hóa</th>
+                              <th className="px-3 py-2.5 font-medium">Thành tiền</th>
+                              <th className="px-3 py-2.5 font-medium">Kết quả</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {matchedItems.map((row) => (
+                              <tr key={row.position} className="border-t border-slate-100 first:border-0">
+                                <td className="px-3 py-3 font-mono text-slate-400">{row.position}</td>
+                                <td className="px-3 py-3 font-medium text-slate-800">
+                                  {row.pdfItem?.description || row.xmlItem?.description || '—'}
+                                </td>
+                                <td className="px-3 py-3 font-mono text-[11px] text-slate-700">
+                                  {money(row.pdfItem?.amount ?? row.xmlItem?.amount)} ₫
+                                </td>
+                                <td className="px-3 py-3">
+                                  <Badge state="matched">Khớp</Badge>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
-            </div>
-          </>
+            )}
+          </div>
         )}
       </section>
 
-      {/* Khối 2: So sánh nhanh 3 nguồn & Bill mua hàng (Tùy chọn) */}
+      {/* Khối 2: Bill mua hàng (Tùy chọn) */}
       <section className="space-y-4 border-t border-slate-200 pt-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-sm font-semibold text-slate-900">
-              2. So sánh tổng tiền &amp; Bill mua hàng (Tùy chọn bổ sung)
+              Bill mua hàng (Tùy chọn)
             </h2>
-            <p className="mt-1 text-xs leading-5 text-slate-500">
-              Bill mua hàng chỉ đóng vai trò cảnh báo tham khảo thêm và không chặn quy trình xử lý
-              hay xét duyệt hóa đơn.
+            <p className="mt-0.5 text-xs text-slate-500">
+              Thêm bill mua hàng để đối chiếu bổ sung giá trị giao dịch thực tế với nhà cung cấp.
             </p>
           </div>
           {editable && (
@@ -451,7 +547,7 @@ export default function ReconciliationPanel({ state, openBillSignal = 0 }) {
                     onClick={rerunBillReconciliation}
                   >
                     <RefreshCw size={14} />
-                    Đối chiếu lại bill
+                    Đối chiếu lại
                   </Button>
                   <Button type="button" variant="secondary" disabled={busy} onClick={removeBill}>
                     <Trash2 size={14} />
@@ -467,61 +563,80 @@ export default function ReconciliationPanel({ state, openBillSignal = 0 }) {
           )}
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-3">
-          <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <p className="text-[11px] text-slate-400">Tổng thanh toán (PDF)</p>
-            <p className="mt-1 font-mono text-base font-semibold text-slate-900">
-              {money(invoice.data?.total)} ₫
-            </p>
+        {!bill ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-xs text-slate-600">
+            <span>
+              Chưa đính kèm bill mua hàng. Bạn có thể bổ sung bất kỳ lúc nào (không bắt buộc).
+            </span>
+            {billRec && (
+              <Badge state={billRec.status}>
+                {reconciliationMeta[billRec.status]?.label || billRec.status}
+              </Badge>
+            )}
           </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <p className="text-[11px] text-slate-400">Tổng thanh toán (XML chuẩn)</p>
-            <p className="mt-1 font-mono text-base font-semibold text-emerald-900">
-              {xmlRef ? `${money(xmlRef.data?.total)} ₫` : '—'}
-            </p>
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <p className="text-[11px] text-slate-400">Bill mua hàng (Tùy chọn)</p>
-            <p className="mt-1 font-mono text-base font-semibold text-slate-900">
-              {bill ? `${money(bill.totalAmount)} ₫` : 'Chưa đính kèm'}
-            </p>
-          </div>
-        </div>
-
-        {isBillMismatch && (
-          <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-950">
-            <TriangleAlert size={15} className="mt-0.5 shrink-0 text-amber-700" />
-            <div>
-              <strong>Cảnh báo chênh lệch bill mua hàng (không chặn xét duyệt):</strong>{' '}
-              {billRec.latest?.summary || reconciliationMeta[billRec.status]?.description}
-            </div>
-          </div>
-        )}
-
-        {billRec?.history?.length > 0 && (
-          <details className="rounded-xl border border-slate-200 bg-slate-50/50 p-4">
-            <summary className="cursor-pointer text-xs font-semibold text-slate-700">
-              Lịch sử đối chiếu bill · {billRec.history.length} bản ghi
-            </summary>
-            <div className="mt-3 space-y-2">
-              {billRec.history.map((item) => (
-                <div
-                  key={item.id}
-                  className="rounded-lg border border-slate-200 bg-white p-3 text-xs"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <Badge state={item.status}>
-                      {reconciliationMeta[item.status]?.label || item.status}
+        ) : (
+          <>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                <p className="text-[11px] text-slate-400">Tổng tiền (PDF)</p>
+                <p className="mt-1 font-mono text-base font-semibold tabular-nums text-slate-900">
+                  {money(invoice.data?.total)} ₫
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                <p className="text-[11px] text-slate-400">Tổng tiền (XML)</p>
+                <p className="mt-1 font-mono text-base font-semibold tabular-nums text-emerald-900">
+                  {xmlRef ? `${money(xmlRef.data?.total)} ₫` : '—'}
+                </p>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] text-slate-400">Bill mua hàng</p>
+                  {billRec && (
+                    <Badge state={billRec.status}>
+                      {reconciliationMeta[billRec.status]?.label || billRec.status}
                     </Badge>
-                    <span className="text-[10px] text-slate-400">
-                      Bill v{item.bill_version} · HĐ v{item.invoice_version} · {date(item.created_at)}
-                    </span>
-                  </div>
-                  <p className="mt-1.5 text-slate-600">{item.summary}</p>
+                  )}
                 </div>
-              ))}
+                <p className="mt-1 font-mono text-base font-semibold tabular-nums text-slate-900">
+                  {money(bill.totalAmount)} ₫
+                </p>
+              </div>
             </div>
-          </details>
+
+            {isBillMismatch && (
+              <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-5 text-amber-950">
+                <TriangleAlert size={15} className="mt-0.5 shrink-0 text-amber-700" />
+                <div>
+                  {billRec.latest?.summary || reconciliationMeta[billRec.status]?.description}
+                </div>
+              </div>
+            )}
+
+            {billRec?.history?.length > 0 && (
+              <details className="rounded-xl border border-slate-200 bg-slate-50/50 p-3.5">
+                <summary className="cursor-pointer text-xs font-medium text-slate-600">
+                  Lịch sử đối chiếu bill ({billRec.history.length})
+                </summary>
+                <div className="mt-3 space-y-2">
+                  {billRec.history.map((item) => (
+                    <div
+                      key={item.id}
+                      className="rounded-lg border border-slate-200 bg-white p-3 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <Badge state={item.status}>
+                          {reconciliationMeta[item.status]?.label || item.status}
+                        </Badge>
+                        <span className="text-[10px] text-slate-400">{date(item.created_at)}</span>
+                      </div>
+                      <p className="mt-1.5 text-slate-600">{item.summary}</p>
+                    </div>
+                  ))}
+                </div>
+              </details>
+            )}
+          </>
         )}
       </section>
 

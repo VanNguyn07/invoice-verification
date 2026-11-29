@@ -7,6 +7,7 @@
   const TAB_KEY_PREFIX = 'tabResult:';
   const SESSION_KEY_PREFIX = 'tabSession:';
   const TRANSFER_KEY_PREFIX = 'tabTransfer:';
+  const inFlightByTab = new Set();
 
   const tabKey = (tabId) => `${TAB_KEY_PREFIX}${tabId}`;
   const sessionKey = (tabId) => `${SESSION_KEY_PREFIX}${tabId}`;
@@ -46,6 +47,7 @@
   }
 
   async function submitBoundSessionIfPresent(tabId, result) {
+    if (tabId == null || inFlightByTab.has(tabId)) return;
     const sKey = sessionKey(tabId);
     const data = await extApi.storage.local.get(sKey);
     const session = data?.[sKey];
@@ -62,6 +64,7 @@
       return;
     }
 
+    inFlightByTab.add(tabId);
     await setTransferState(tabId, session, {
       state: 'sending',
       message: 'Đang gửi kết quả từ Cổng thuế về SmartBill...',
@@ -78,19 +81,23 @@
       });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) {
+        const errCode = body?.error?.code || body?.code || 'SUBMISSION_FAILED';
+        const errMessage =
+          body?.error?.message || body?.message || 'Không gửi được kết quả về SmartBill.';
         const terminalCodes = [
           'CONNECTOR_SESSION_USED',
           'CONNECTOR_SESSION_EXPIRED',
           'CONNECTOR_SESSION_STALE',
           'CONNECTOR_SESSION_INVALID',
+          'CONNECTOR_REPLAY_DETECTED',
         ];
-        if (terminalCodes.includes(body?.code)) {
+        if (terminalCodes.includes(errCode)) {
           await extApi.storage.local.remove(sKey);
         }
         await setTransferState(tabId, session, {
           state: 'error',
-          code: body?.code || 'SUBMISSION_FAILED',
-          message: body?.message || 'Không gửi được kết quả về SmartBill.',
+          code: errCode,
+          message: errMessage,
         });
         await setBadge(tabId, 'ERR', '#b42318');
         return;
@@ -110,6 +117,8 @@
         message: 'Không kết nối được tới máy chủ SmartBill. Có thể xuất JSON để lưu tạm.',
       });
       await setBadge(tabId, 'ERR', '#b42318');
+    } finally {
+      inFlightByTab.delete(tabId);
     }
   }
 

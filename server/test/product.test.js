@@ -597,18 +597,45 @@ test(
     assert.equal(okSub.r.status, 200);
     assert.equal(okSub.data.xmlPortalOutcome, 'MATCH');
     assert.equal(okSub.data.companyOutcome, 'FOUND');
+    const afterPortalDetail = await api(`/invoices/${paired.id}`);
+    const latestPortalCheck = afterPortalDetail.data.checks.find((c) => c.kind === 'xml_portal');
+    assert.equal(latestPortalCheck.result.portalReturned.totalAmountText, null);
+    assert.equal(latestPortalCheck.result.portalDisplayed.totalAmountText, '105.000');
+    assert.equal(latestPortalCheck.result.portalXmlReconciliation.status, 'VERIFIED');
+    assert.equal(latestPortalCheck.result.portalXmlReconciliation.summary.schemaVersion, 2);
+    const totalField = latestPortalCheck.result.portalXmlReconciliation.fields.find(
+      (f) => f.key === 'total',
+    );
+    assert.equal(totalField.status, 'matched');
+    assert.equal(totalField.provenance, 'portal_displayed');
+    assert.equal(totalField.independentlyVerified, false);
 
-    // Dùng lại token cũ -> 409
-    const reuseRes = await api('/connector/submissions', {
+    // Gửi lặp lại y hệt kết quả trên cùng token đã hoàn tất -> idempotent 200, không tạo check trùng
+    const idempotentRetry = await api('/connector/submissions', {
       method: 'POST',
       auth: false,
       origin: 'moz-extension://test-extension-id',
       body: { token: sessionRes2.data.token, payload: validPayload },
     });
+    assert.equal(idempotentRetry.r.status, 200);
+    assert.equal(idempotentRetry.data.ok, true);
+    assert.equal(idempotentRetry.data.idempotent, true);
+    assert.equal(idempotentRetry.data.portalCheckId, okSub.data.portalCheckId);
+
+    // Dùng lại token cũ với payload khác (capturedAt mới) -> 409 CONNECTOR_SESSION_USED
+    const reuseRes = await api('/connector/submissions', {
+      method: 'POST',
+      auth: false,
+      origin: 'moz-extension://test-extension-id',
+      body: {
+        token: sessionRes2.data.token,
+        payload: { ...validPayload, capturedAt: new Date(Date.now() + 5000).toISOString() },
+      },
+    });
     assert.equal(reuseRes.r.status, 409);
     assert.equal(reuseRes.data.error.code, 'CONNECTOR_SESSION_USED');
 
-    // Tạo phiên mới nhưng gửi lại ảnh chụp y hệt timestamp cũ -> chống replay 409
+    // Tạo phiên mới nhưng gửi lại ảnh chụp y hệt đã hoàn tất trước đó -> chống replay 409
     const sessionRes3 = await api(`/invoices/${paired.id}/connector-sessions`, { method: 'POST' });
     const replayRes = await api('/connector/submissions', {
       method: 'POST',
@@ -618,6 +645,54 @@ test(
     });
     assert.equal(replayRes.r.status, 409);
     assert.equal(replayRes.data.error.code, 'CONNECTOR_REPLAY_DETECTED');
+
+    // Tạo phiên mới nhưng gửi ảnh chụp quá khứ (cũ hơn thời điểm tạo phiên) -> chống replay 409
+    const sessionRes3b = await api(`/invoices/${paired.id}/connector-sessions`, { method: 'POST' });
+    const staleRes = await api('/connector/submissions', {
+      method: 'POST',
+      auth: false,
+      origin: 'moz-extension://test-extension-id',
+      body: {
+        token: sessionRes3b.data.token,
+        payload: {
+          ...validPayload,
+          capturedAt: new Date(Date.now() - 60_000).toISOString(),
+        },
+      },
+    });
+    assert.equal(staleRes.r.status, 409);
+    assert.equal(staleRes.data.error.code, 'CONNECTOR_REPLAY_DETECTED');
+
+    // Kiểm tra lại hợp lệ trong cùng ngày (verificationTimestampText chỉ có ngày DD/MM/YYYY) bằng phiên mới & ảnh chụp mới -> 200 OK
+    const sessionRes4 = await api(`/invoices/${paired.id}/connector-sessions`, { method: 'POST' });
+    const freshRecheckPayload1 = {
+      ...validPayload,
+      capturedAt: new Date().toISOString(),
+      page: { ...validPayload.page, verificationTimestampText: '29/11/2026' },
+    };
+    const recheck1 = await api('/connector/submissions', {
+      method: 'POST',
+      auth: false,
+      origin: 'moz-extension://test-extension-id',
+      body: { token: sessionRes4.data.token, payload: freshRecheckPayload1 },
+    });
+    assert.equal(recheck1.r.status, 200);
+    assert.notEqual(recheck1.data.portalCheckId, okSub.data.portalCheckId);
+
+    const sessionRes5 = await api(`/invoices/${paired.id}/connector-sessions`, { method: 'POST' });
+    const freshRecheckPayload2 = {
+      ...validPayload,
+      capturedAt: new Date(Date.now() + 1000).toISOString(),
+      page: { ...validPayload.page, verificationTimestampText: '29/11/2026' },
+    };
+    const recheck2 = await api('/connector/submissions', {
+      method: 'POST',
+      auth: false,
+      origin: 'moz-extension://test-extension-id',
+      body: { token: sessionRes5.data.token, payload: freshRecheckPayload2 },
+    });
+    assert.equal(recheck2.r.status, 200);
+    assert.notEqual(recheck2.data.portalCheckId, recheck1.data.portalCheckId);
 
     assert.equal((await api('/auth/logout', { method: 'POST' })).r.status, 200);
     assert.equal((await api('/auth/me')).r.status, 401);

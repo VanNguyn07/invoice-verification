@@ -102,13 +102,16 @@
       const txt = stripLeadingBullet(p.textContent);
       const f = fold(txt);
       if (f.startsWith('ma so thue nguoi ban:')) out.sellerTaxCode = valueAfterColon(txt) || null;
-      else if (f.startsWith('tong tien thanh toan:'))
+      else if (f.startsWith('tong tien thanh toan:') || f.startsWith('tong cong tien thanh toan:'))
         out.totalAmountText = valueAfterColon(txt) || null;
       else if (f.startsWith('so hoa don:')) out.invoiceNumber = valueAfterColon(txt) || null;
       else if (f.startsWith('ky hieu hoa don:')) out.invoiceSymbol = valueAfterColon(txt) || null;
-      else if (f.startsWith('mau hoa don:')) out.invoiceTemplateName = valueAfterColon(txt) || null;
-      else if (f.startsWith('ngay lap:')) out.issueDateText = valueAfterColon(txt) || null;
-      else if (f.startsWith('ngay ky:')) out.signDateText = valueAfterColon(txt) || null;
+      else if (f.startsWith('mau hoa don:') || f.startsWith('ky hieu mau so hoa don:'))
+        out.invoiceTemplateName = valueAfterColon(txt) || null;
+      else if (f.startsWith('ngay lap:') || f.startsWith('ngay lap hoa don:'))
+        out.issueDateText = valueAfterColon(txt) || null;
+      else if (f.startsWith('ngay ky:') || f.startsWith('ngay ky hoa don:'))
+        out.signDateText = valueAfterColon(txt) || null;
     }
 
     return out;
@@ -387,9 +390,21 @@
         invoiceNumber: grid.invoiceNumber,
         totalAmountText: grid.totalAmountText,
       },
+      portalDisplayed: {
+        source: 'portal_result_page_displayed',
+        verifiedByPortalResponse: false,
+        sellerTaxCode: grid.sellerTaxCode,
+        invoiceTemplateName: grid.invoiceTemplateName,
+        invoiceSymbol: grid.invoiceSymbol,
+        invoiceNumber: grid.invoiceNumber,
+        totalAmountText: grid.totalAmountText,
+        issueDateText: grid.issueDateText,
+        signDateText: grid.signDateText,
+      },
       portalReturned: {
         source: 'tax_portal_validate_xml_dom',
         verifiedByPortalResponse: true,
+        totalAmountText: null,
         issueDateText: grid.issueDateText,
         signDateText: grid.signDateText,
         issuanceAndCodeStatus,
