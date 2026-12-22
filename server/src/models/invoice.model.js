@@ -129,7 +129,9 @@ export async function detail(id, owner) {
   const latestXmlReconciliation = xmlReconciliations[0] || null;
   const xmlReconciliation = xmlReference
     ? latestXmlReconciliation || {
-        status: ['queued', 'processing'].includes(invoice.processing_state) ? 'PENDING' : 'INSUFFICIENT_DATA',
+        status: ['queued', 'processing'].includes(invoice.processing_state)
+          ? 'PENDING'
+          : 'INSUFFICIENT_DATA',
         summary: {
           totalFields: 0,
           matched: 0,
@@ -172,8 +174,15 @@ export async function detail(id, owner) {
     }
     return chk;
   });
+  const latestFailure =
+    invoice.processing_state === 'failed'
+      ? events.rows.find((event) => event.action === 'extraction_failed')
+      : null;
   return {
     ...invoice,
+    extractionError: latestFailure
+      ? { id: latestFailure.id, code: latestFailure.details?.code || 'EXTRACTION_ERROR' }
+      : null,
     findings: findings.rows,
     checks: enrichedChecks,
     events: events.rows,

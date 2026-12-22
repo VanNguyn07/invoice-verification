@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { invoiceService } from '../services/invoice.service';
 import { useResource } from './useResource';
 import { emptyBill, emptyBillItem, validateBillForm } from '../utils/bill';
@@ -21,6 +21,7 @@ function clonePurchaseBill(bill) {
 }
 
 export function useInvoice(id) {
+  const consentPrompted = useRef(new Set());
   const r = useResource(() => invoiceService.detail(id), [id]),
     [draft, setDraft] = useState(null),
     [billDraft, setBillDraft] = useState(null),
@@ -95,7 +96,12 @@ export function useInvoice(id) {
       setBillImportError('');
     }
     setCaptcha(null);
-  }, [r.data?.id, r.data?.data_version, r.data?.processing_state, r.data?.purchaseBill?.data_version]);
+  }, [
+    r.data?.id,
+    r.data?.data_version,
+    r.data?.processing_state,
+    r.data?.purchaseBill?.data_version,
+  ]);
 
   useEffect(() => {
     if (!r.data || !['queued', 'processing'].includes(r.data.processing_state)) return;
@@ -325,7 +331,45 @@ export function useInvoice(id) {
       () => invoiceService.review(id, action, reason, r.data.data_version),
       'Đã ghi nhận quyết định nội bộ và người thao tác.',
     );
-  const retry = () => perform(() => invoiceService.retry(id), 'Đang xử lý lại tài liệu.');
+  async function retry() {
+    const confirm = () =>
+      window.confirm('Cho phép gửi tài liệu này tới Google Gemini để trích xuất hóa đơn?');
+    setBusy(true);
+    setActionError('');
+    setMessage('');
+    try {
+      let consent = false;
+      if (r.data?.extractionError?.code === 'AI_CONSENT_REQUIRED') {
+        if (!confirm()) return null;
+        consent = true;
+      }
+      let result;
+      try {
+        result = await invoiceService.retry(id, consent);
+      } catch (error) {
+        if (error.code !== 'AI_CONSENT_REQUIRED' || consent) throw error;
+        if (!confirm()) return null;
+        result = await invoiceService.retry(id, true);
+      }
+      await r.reload(true);
+      setMessage('Đang xử lý lại tài liệu.');
+      return result;
+    } catch (error) {
+      setActionError(error.message);
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    const failure = r.data?.extractionError;
+    if (r.data?.processing_state !== 'failed' || failure?.code !== 'AI_CONSENT_REQUIRED') return;
+    const key = `${id}:${failure.id}`;
+    if (consentPrompted.current.has(key)) return;
+    consentPrompted.current.add(key);
+    void retry();
+  }, [id, r.data?.processing_state, r.data?.extractionError?.id]);
   // Captcha and manual verification
   async function getCaptcha() {
     const result = await perform(() =>

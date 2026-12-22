@@ -1,0 +1,156 @@
+{
+  "syntheticOnly": true,
+  "createdAt": "2026-12-22T09:22:11.159Z",
+  "models": [
+    {
+      "model": "gemini-4-hydrogen",
+      "cases": [
+        {
+          "fixture": "vat-png-wrapped-items",
+          "matched": 39,
+          "total": 39,
+          "accuracy": 1,
+          "mismatches": [],
+          "durationMs": 9773,
+          "usage": {
+            "promptTokenCount": 2624,
+            "candidatesTokenCount": 533,
+            "totalTokenCount": 3772,
+            "thoughtsTokenCount": 615
+          },
+          "apiUsage": {
+            "modelRequests": 1,
+            "generationRequests": 1
+          }
+        },
+        {
+          "fixture": "sales-jpg-alternate-layout",
+          "matched": 32,
+          "total": 32,
+          "accuracy": 1,
+          "mismatches": [],
+          "durationMs": 15220,
+          "usage": {
+            "promptTokenCount": 2624,
+            "candidatesTokenCount": 265,
+            "totalTokenCount": 3496,
+            "thoughtsTokenCount": 607
+          },
+          "apiUsage": {
+            "modelRequests": 1,
+            "generationRequests": 1
+          }
+        },
+        {
+          "fixture": "scanned-pdf-three-items",
+          "matched": 39,
+          "total": 39,
+          "accuracy": 1,
+          "mismatches": [],
+          "durationMs": 14230,
+          "usage": {
+            "promptTokenCount": 2126,
+            "candidatesTokenCount": 421,
+            "totalTokenCount": 3185,
+            "thoughtsTokenCount": 638
+          },
+          "apiUsage": {
+            "modelRequests": 1,
+            "generationRequests": 1
+          }
+        },
+        {
+          "fixture": "unreadable-total-png",
+          "matched": 39,
+          "total": 39,
+          "accuracy": 1,
+          "mismatches": [],
+          "durationMs": 6923,
+          "usage": {
+            "promptTokenCount": 2624,
+            "candidatesTokenCount": 535,
+            "totalTokenCount": 3834,
+            "thoughtsTokenCount": 675
+          },
+          "apiUsage": {
+            "modelRequests": 1,
+            "generationRequests": 1
+          }
+        }
+      ],
+      "availability": {
+        "name": "gemini-4-hydrogen",
+        "inputTokenLimit": 1048576,
+        "outputTokenLimit": 65536
+      },
+      "summary": {
+        "completed": 4,
+        "totalCases": 4,
+        "accuracy": 1,
+        "meanDurationMs": 11537,
+        "totalTokens": 14287,
+        "generationRequests": 4,
+        "modelRequests": 5,
+        "meanAttemptDurationMs": 11536
+      }
+    },
+    {
+      "model": "gemini-3.8-flash",
+      "cases": [
+        {
+          "fixture": "vat-png-wrapped-items",
+          "errorCode": "AI_PROVIDER_UNAVAILABLE",
+          "durationMs": 4045
+        },
+        {
+          "fixture": "sales-jpg-alternate-layout",
+          "errorCode": "AI_TIMEOUT",
+          "durationMs": 120385
+        },
+        {
+          "fixture": "scanned-pdf-three-items",
+          "errorCode": "AI_PROVIDER_UNAVAILABLE",
+          "durationMs": 4596
+        },
+        {
+          "fixture": "unreadable-total-png",
+          "errorCode": "AI_SCHEMA_INVALID",
+          "durationMs": 96249
+        }
+      ],
+      "availability": {
+        "name": "gemini-3.8-flash",
+        "inputTokenLimit": 1048576,
+        "outputTokenLimit": 65536
+      },
+      "summary": {
+        "completed": 0,
+        "totalCases": 4,
+        "accuracy": null,
+        "meanDurationMs": null,
+        "totalTokens": null,
+        "generationRequests": 4,
+        "modelRequests": 5,
+        "meanAttemptDurationMs": 56319
+      }
+    }
+  ],
+  "pdfTextBaseline": {
+    "fixture": "existing-synthetic-text-pdf",
+    "method": "pdf_text",
+    "matched": 5,
+    "total": 5,
+    "accuracy": 1,
+    "durationMs": 318,
+    "apiUsage": {
+      "modelRequests": 0,
+      "generationRequests": 0
+    }
+  },
+  "notes": [
+    "Final comparison uses four generated synthetic fixtures with verified Vietnamese font rendering. No real invoice data was transmitted.",
+    "Exploratory requests for schema interoperability, model access and fixture rendering are excluded from these final-comparison totals.",
+    "Failed requests did not return usable token metadata; missing token usage is unknown, not zero.",
+    "PDF.js baseline uses a separate existing synthetic text PDF and measures five critical fields, not the cloud fixture set."
+  ]
+}

@@ -20,7 +20,11 @@ export async function detail(req, res) {
 export async function upload(req, res) {
   const pdfFile = req.files?.file?.[0] || req.file;
   const xmlFile = req.files?.xmlFile?.[0] || null;
-  res.status(202).json(await service.upload(req.user.id, pdfFile, req.body?.bill, xmlFile));
+  res.status(202).json(
+    await service.upload(req.user.id, pdfFile, req.body?.bill, xmlFile, {
+      cloudAiConsent: req.body?.cloudAiConsent === 'true',
+    }),
+  );
 }
 export async function save(req, res) {
   res.json(await service.save(req.params.id, req.user.id, req.body));
@@ -29,7 +33,11 @@ export async function review(req, res) {
   res.json(await service.review(req.params.id, req.user.id, req.body));
 }
 export async function retry(req, res) {
-  res.json(await service.retry(req.params.id, req.user.id));
+  res.json(
+    await service.retry(req.params.id, req.user.id, {
+      cloudAiConsent: req.body?.cloudAiConsent === true,
+    }),
+  );
 }
 export async function manual(req, res) {
   res

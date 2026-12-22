@@ -6,6 +6,7 @@ import dotenv from 'dotenv';
 import { chromium, expect } from '@playwright/test';
 
 const file = process.argv[2];
+const liveGemini = process.argv.includes('--live-gemini');
 if (!file) throw new Error('Cần env database tạm.');
 const e = dotenv.parse(readFileSync(file));
 if (e.POSTGRES_DB !== 'smartbill_test') throw new Error('Chỉ dùng database smartbill_test.');
@@ -614,6 +615,192 @@ try {
   await page.getByLabel('Mật khẩu', { exact: true }).fill(secondPassword);
   await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
   await expect(page.getByRole('heading', { name: /Chào/ })).toBeVisible();
+
+  // The optional live run uses only generated synthetic images through the full upload flow.
+  const { createAiInvoiceFixtures } = await import('../server/test/fixtures/ai-invoices.js');
+  const aiFixture = createAiInvoiceFixtures()[0];
+  const syntheticImage = `${dir}/cloud-synthetic.png`;
+  await writeFile(syntheticImage, aiFixture.bytes);
+  const previousGemini = config.gemini;
+  const nativeFetch = globalThis.fetch;
+  let generated = 0;
+  let modelRequests = 0;
+  const consentDecisions = [];
+  let allowCloud = true;
+  const onConsent = async (dialog) => {
+    expect(dialog.type()).toBe('confirm');
+    expect(dialog.message()).toBe(
+      'Cho phép gửi tài liệu này tới Google Gemini để trích xuất hóa đơn?',
+    );
+    consentDecisions.push(allowCloud);
+    if (allowCloud) await dialog.accept();
+    else await dialog.dismiss();
+  };
+  page.on('dialog', onConsent);
+  config.gemini = {
+    ...previousGemini,
+    enabled: true,
+    apiKey: liveGemini ? previousGemini.apiKey : 'BROWSER_SYNTHETIC_TEST_KEY',
+    model: liveGemini ? previousGemini.model : 'gemini-3.8-flash',
+  };
+  globalThis.fetch = async (url, options) => {
+    if (String(url).startsWith('https://generativelanguage.googleapis.com/')) {
+      if (liveGemini) {
+        if (String(url).endsWith(':generateContent')) {
+          generated++;
+          expect(allowCloud).toBe(true);
+          const request = JSON.parse(options.body);
+          expect(request.contents[0].parts[0].inlineData.data).toBe(
+            aiFixture.bytes.toString('base64'),
+          );
+        } else modelRequests++;
+        return nativeFetch(url, options);
+      }
+      if (!String(url).endsWith(':generateContent'))
+        return new Response(
+          JSON.stringify({
+            supportedGenerationMethods: ['generateContent'],
+            outputTokenLimit: 32768,
+          }),
+        );
+      generated++;
+      const request = JSON.parse(options.body);
+      expect(request.contents[0].parts[0].inlineData.data).toBe(aiFixture.bytes.toString('base64'));
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: 'STOP',
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      invoice: aiFixture.expected,
+                      uncertainFields: ['items.0.quantity'],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+          usageMetadata: { totalTokenCount: 550 },
+        }),
+      );
+    }
+    return nativeFetch(url, options);
+  };
+  try {
+    await page.getByRole('link', { name: 'Tiếp nhận tài liệu', exact: true }).click();
+    await expect(page.getByRole('checkbox', { name: /Cho phép gửi tệp PDF/ })).toHaveCount(0);
+    await page
+      .locator('input[aria-label="Tải lên tài liệu hóa đơn"]')
+      .setInputFiles(syntheticImage);
+    await page.waitForURL(/\/invoices\/[a-f0-9-]+/);
+    await expect(page.getByLabel('Tổng thanh toán', { exact: true })).toHaveValue('660000', {
+      timeout: liveGemini ? 90000 : 20000,
+    });
+    await expect(page.getByLabel('Mã số thuế', { exact: true }).first()).toHaveValue('0109990001');
+    await expect(page.getByLabel('Dòng 1 quantity', { exact: true })).toHaveValue('2.5');
+    if (!liveGemini)
+      await expect(page.getByLabel('Dòng 1 quantity', { exact: true })).toHaveClass(
+        /border-amber-300/,
+      );
+    await expect(page.getByLabel('Dòng 3 amount', { exact: true })).toHaveValue('50000');
+    expect(generated).toBe(1);
+    const extraction = await page.evaluate(
+      async () =>
+        (await (await fetch('/api/invoices/' + location.pathname.split('/').pop())).json())
+          .extraction,
+    );
+    expect(extraction.method).toBe('gemini');
+    expect(extraction.metadata.originalInvoice.discountAmount).toBe(null);
+    expect(extraction.metadata.model).toBe(config.gemini.model);
+    expect(consentDecisions).toEqual([true]);
+    const initialInvoiceId = page.url().split('/').pop();
+    const initialConsent = await pool.query(
+      "SELECT details FROM audit_logs WHERE invoice_id=$1 AND action='cloud_ai_authorized'",
+      [initialInvoiceId],
+    );
+    expect(initialConsent.rowCount).toBe(1);
+    expect(initialConsent.rows[0].details.documentSha256).toBeTruthy();
+
+    // Decline on a new upload, then accept through the existing reprocess button.
+    allowCloud = false;
+    await page.getByRole('link', { name: 'Tiếp nhận tài liệu', exact: true }).click();
+    await page
+      .locator('input[aria-label="Tải lên tài liệu hóa đơn"]')
+      .setInputFiles(syntheticImage);
+    await page.waitForURL(/\/invoices\/[a-f0-9-]+/);
+    await expect(page.getByRole('button', { name: 'Xử lý lại tài liệu', exact: true })).toBeVisible(
+      { timeout: 20000 },
+    );
+    await expect.poll(() => consentDecisions.length).toBe(2);
+    expect(consentDecisions).toEqual([true, false]);
+    expect(generated).toBe(1);
+    const retryInvoiceId = page.url().split('/').pop();
+    const declined = await pool.query(
+      "SELECT id FROM audit_logs WHERE invoice_id=$1 AND action='cloud_ai_authorized'",
+      [retryInvoiceId],
+    );
+    expect(declined.rowCount).toBe(0);
+    allowCloud = true;
+    await page.getByRole('button', { name: 'Xử lý lại tài liệu', exact: true }).click();
+    await expect(page.getByLabel('Tổng thanh toán', { exact: true })).toHaveValue('660000', {
+      timeout: liveGemini ? 90000 : 20000,
+    });
+    expect(generated).toBe(2);
+    expect(consentDecisions).toEqual([true, false, true]);
+    const retried = await page.evaluate(
+      async () =>
+        (await (await fetch('/api/invoices/' + location.pathname.split('/').pop())).json())
+          .extraction,
+    );
+    expect(retried.method).toBe('gemini');
+    expect(retried.metadata.model).toBe(config.gemini.model);
+    const authorization = await pool.query(
+      "SELECT details FROM audit_logs WHERE invoice_id=$1 AND action='cloud_ai_authorized'",
+      [retryInvoiceId],
+    );
+    expect(authorization.rowCount).toBe(1);
+    if (liveGemini) {
+      expect(extraction.metadata.usage.totalTokenCount).toBeGreaterThan(0);
+      expect(retried.metadata.usage.totalTokenCount).toBeGreaterThan(0);
+      await writeFile(
+        `${dir}/live-gemini-consent-evidence.json`,
+        JSON.stringify(
+          {
+            syntheticOnly: true,
+            model: config.gemini.model,
+            generationRequests: generated,
+            modelRequests,
+            consentDecisions,
+            initialUpload: {
+              invoiceId: initialInvoiceId,
+              method: extraction.method,
+              usage: extraction.metadata.usage,
+            },
+            reprocessed: {
+              invoiceId: retryInvoiceId,
+              method: retried.method,
+              usage: retried.metadata.usage,
+            },
+            checks: [
+              'upload-confirm-extract-populate',
+              'decline-no-cloud-call',
+              'reprocess-confirm-extract-populate',
+              'document-hash-bound-authorization',
+            ],
+          },
+          null,
+          2,
+        ),
+      );
+    }
+  } finally {
+    config.gemini = previousGemini;
+    globalThis.fetch = nativeFetch;
+    page.off('dialog', onConsent);
+  }
 
   if (errors.length) throw new Error('Lỗi JavaScript trên giao diện: ' + errors.join('; '));
   console.log(

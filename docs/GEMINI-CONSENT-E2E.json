@@ -1,0 +1,38 @@
+{
+  "syntheticOnly": true,
+  "model": "gemini-4-hydrogen",
+  "generationRequests": 2,
+  "modelRequests": 2,
+  "consentDecisions": [
+    true,
+    false,
+    true
+  ],
+  "initialUpload": {
+    "invoiceId": "fa4b677f-8e3b-48c5-a393-366e6b8bd114",
+    "method": "gemini",
+    "usage": {
+      "totalTokenCount": 3815,
+      "promptTokenCount": 2624,
+      "thoughtsTokenCount": 846,
+      "candidatesTokenCount": 345
+    }
+  },
+  "reprocessed": {
+    "invoiceId": "f8141f53-b371-4b98-a8c0-ecf4cc29e3fb",
+    "method": "gemini",
+    "usage": {
+      "totalTokenCount": 3574,
+      "promptTokenCount": 2624,
+      "thoughtsTokenCount": 604,
+      "candidatesTokenCount": 346,
+      "cachedContentTokenCount": 567
+    }
+  },
+  "checks": [
+    "upload-confirm-extract-populate",
+    "decline-no-cloud-call",
+    "reprocess-confirm-extract-populate",
+    "document-hash-bound-authorization"
+  ]
+}

@@ -1,10 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createCanvas } from '@napi-rs/canvas';
-import { config, root } from '../src/config/env.js';
+import { config } from '../src/config/env.js';
 import { extractDocument, extractText, extractXML } from '../src/services/extract.service.js';
 import {
   detectInvoiceType,
@@ -23,15 +22,6 @@ import {
 } from './fixtures/pdf-fixture-builder.js';
 
 const FIXTURE_DIR = '/tmp/smartbill-pdf-fixtures';
-const PNG_MAGIC = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-
-const activeStorageDir = process.env.STORAGE_DIR
-  ? resolve(root, process.env.STORAGE_DIR)
-  : config.storage;
-const hasOcrModels =
-  existsSync(resolve(activeStorageDir, 'ocr-models', 'vie.traineddata.gz')) &&
-  existsSync(resolve(activeStorageDir, 'ocr-models', 'eng.traineddata.gz'));
-
 async function writeFixture(name, bytes) {
   await mkdir(FIXTURE_DIR, { recursive: true });
   const filePath = resolve(FIXTURE_DIR, name);
@@ -341,72 +331,75 @@ test('validateInvoice applies type-specific rules for Sales vs VAT invoices', ()
   assert.ok(vatValidation.findings.some((f) => f.code === 'REQUIRED' && f.field === 'taxAmount'));
 });
 
-test('Targeted OCR fallback renders PDF region and merges only missing fields without overwriting pdf_text fields', async () => {
-  const pdfPath = await writeFixture('partial-text-deterministic.pdf', buildPartialTextImagePdfBuffer());
-  let receivedPng = null;
-
-  const extracted = await extractDocument(pdfPath, 'application/pdf', {
-    ocrFn: async (pngBytes) => {
-      receivedPng = pngBytes;
-      return {
-        confidence: 95,
-        text: [
-          'Đơn vị bán hàng: TÊN BỊ OCR ĐỌC SAI KHÔNG ĐƯỢC GHI ĐÈ',
-          'Mã số thuế: 0109990999',
-          'Cộng tiền hàng: 1.000.000',
-          'Thuế suất GTGT: 10%  Tiền thuế GTGT: 100.000',
-          'Tổng cộng tiền thanh toán: 1.100.000',
-        ].join('\n'),
-      };
-    },
-  });
-
-  assert.ok(Buffer.isBuffer(receivedPng));
-  assert.ok(receivedPng.subarray(0, 8).equals(PNG_MAGIC));
-  assert.equal(extracted.method, 'mixed');
-  assert.equal(extracted.metadata.ocrFallbackUsed, true);
-  // Existing pdf_text fields remain untouched
-  assert.equal(extracted.data.sellerName, 'CÔNG TY PDF TEXT MẪU');
-  assert.equal(extracted.data.symbol, '1C26TOC');
-  assert.equal(extracted.data.number, '00001234');
-  assert.equal(extracted.data.date, '2026-10-15');
-  // Missing fields recovered by targeted OCR
-  assert.equal(extracted.data.sellerTaxCode, '0109990999');
-  assert.equal(extracted.data.subtotal, '1000000');
-  assert.equal(extracted.data.taxAmount, '100000');
-  assert.equal(extracted.data.total, '1100000');
-  assert.ok(extracted.metadata.ocrFallbackFields.includes('total'));
-});
-
-test('Targeted OCR fallback degrades gracefully when ocr-models are absent', async () => {
-  const pdfPath = await writeFixture('partial-text-no-ocr.pdf', buildPartialTextImagePdfBuffer());
-  const prevStorageDir = process.env.STORAGE_DIR;
-  process.env.STORAGE_DIR = '/tmp/smartbill-missing-ocr-models';
+test('Gemini fallback receives the original PDF and fills blanks without implicit OCR', async () => {
+  const previous = config.gemini;
+  config.gemini = { ...previous, enabled: true, apiKey: 'PDF_TEST_ONLY' };
   try {
-    const extracted = await extractDocument(pdfPath, 'application/pdf');
-    assert.equal(extracted.method, 'pdf_text');
-    assert.equal(extracted.metadata.ocrFallbackUsed, false);
+    const pdfPath = await writeFixture('partial-text-gemini.pdf', buildPartialTextImagePdfBuffer());
+    let receivedPdf = null;
+    const extracted = await extractDocument(pdfPath, 'application/pdf', {
+      cloudAiAuthorized: true,
+      ocrFn: async () => assert.fail('OCR must not run'),
+      geminiFn: async (bytes, mime) => {
+        receivedPdf = bytes;
+        assert.equal(mime, 'application/pdf');
+        return {
+          method: 'gemini',
+          rawText: '',
+          metadata: {},
+          data: extractText(
+            [
+              'Đơn vị bán hàng: TÊN AI ĐỌC KHÁC KHÔNG ĐƯỢC GHI ĐÈ',
+              'Mã số thuế: 0109990999',
+              'Cộng tiền hàng: 1.000.000',
+              'Thuế suất GTGT: 10%  Tiền thuế GTGT: 100.000',
+              'Tổng cộng tiền thanh toán: 1.100.000',
+            ].join('\n'),
+          ),
+        };
+      },
+    });
+    assert.equal(receivedPdf.subarray(0, 5).toString(), '%PDF-');
+    assert.equal(extracted.method, 'pdf_text_gemini');
     assert.equal(extracted.data.sellerName, 'CÔNG TY PDF TEXT MẪU');
     assert.equal(extracted.data.symbol, '1C26TOC');
-    assert.ok(
-      extracted.metadata.notes.some((n) => n.includes('Chưa cấu hình dữ liệu OCR')),
-    );
+    assert.equal(extracted.data.total, '1100000');
+    assert.equal(extracted.metadata.fieldSources.total, 'gemini');
   } finally {
-    if (prevStorageDir === undefined) delete process.env.STORAGE_DIR;
-    else process.env.STORAGE_DIR = prevStorageDir;
+    config.gemini = previous;
   }
 });
 
-test(
-  'Targeted OCR fallback works end-to-end with Tesseract models when available',
-  { skip: !hasOcrModels },
-  async () => {
-    const pdfPath = await writeFixture('partial-text-live-ocr.pdf', buildPartialTextImagePdfBuffer());
-    const extracted = await extractDocument(pdfPath, 'application/pdf');
-    assert.equal(extracted.method, 'mixed');
-    assert.equal(extracted.metadata.ocrFallbackUsed, true);
+test('missing PDF fallback consent is surfaced for confirmation, not swallowed or sent to OCR', async () => {
+  const previous = config.gemini;
+  config.gemini = { ...previous, enabled: true, apiKey: 'PDF_TEST_ONLY' };
+  try {
+    const path = await writeFixture('partial-needs-consent.pdf', buildPartialTextImagePdfBuffer());
+    await assert.rejects(
+      extractDocument(path, 'application/pdf', {
+        ocrFn: async () => assert.fail('No OCR fallback'),
+        geminiFn: async () => assert.fail('No AI without consent'),
+      }),
+      { code: 'AI_CONSENT_REQUIRED' },
+    );
+  } finally {
+    config.gemini = previous;
+  }
+});
+
+test('disabled Gemini preserves partial PDF text without silently invoking OCR', async () => {
+  const previous = config.gemini;
+  config.gemini = { ...previous, enabled: false };
+  try {
+    const path = await writeFixture('partial-unconfigured.pdf', buildPartialTextImagePdfBuffer());
+    const extracted = await extractDocument(path, 'application/pdf', {
+      ocrFn: async () => assert.fail('No OCR fallback'),
+    });
+    assert.equal(extracted.method, 'pdf_text');
+    assert.equal(extracted.metadata.aiFailure.code, 'AI_NOT_CONFIGURED');
     assert.equal(extracted.data.sellerName, 'CÔNG TY PDF TEXT MẪU');
-    assert.equal(extracted.data.sellerTaxCode, '0109990999');
-    assert.equal(extracted.data.total, '1100000');
-  },
-);
+    assert.equal(extracted.data.total, '');
+  } finally {
+    config.gemini = previous;
+  }
+});

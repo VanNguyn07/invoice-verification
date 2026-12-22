@@ -116,7 +116,7 @@ export function parseLocalNumber(value) {
     return '';
   }
 }
-export function sanitizeInvoice(body) {
+export function sanitizeInvoice(body, { preserveMissingCurrency = false } = {}) {
   if (!body || typeof body !== 'object' || Array.isArray(body))
     fail('Dữ liệu hóa đơn không hợp lệ.');
   const out = {};
@@ -137,7 +137,7 @@ export function sanitizeInvoice(body) {
       fail('Ngày hóa đơn không tồn tại.');
   }
   out.symbol = out.symbol.toUpperCase();
-  out.currency = out.currency || 'VND';
+  out.currency = out.currency || (preserveMissingCurrency ? '' : 'VND');
   if (!VALID_INVOICE_TYPES.has(out.invoiceType)) fail('Loại hóa đơn không hợp lệ.');
   if (!Array.isArray(body.items) || body.items.length > 300)
     fail('Danh sách dòng hàng không hợp lệ, tối đa 300 dòng.');

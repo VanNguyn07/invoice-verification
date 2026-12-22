@@ -1,9 +1,9 @@
+import { extractWithGemini, ITEM_FIELDS } from './gemini-extraction.service.js';
 import { verifyXmlSignatures } from './xml-signature.service.js';
 import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
 import Decimal from 'decimal.js';
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
-import { config, root } from '../config/env.js';
+import { config } from '../config/env.js';
 import { detectInvoiceType } from './invoice-data.service.js';
 import { AppError } from '../lib/errors.js';
 import { fold, detectNumberStyle, buildLayoutLines } from './pdf-extraction/layout.js';
@@ -256,112 +256,29 @@ export function extractXML(text) {
   };
 }
 
-async function ocrImage(bytes) {
-  const { createWorker } = await import('tesseract.js');
-  const baseStorage = process.env.STORAGE_DIR
-    ? resolve(root, process.env.STORAGE_DIR)
-    : config.storage;
-  const langPath = resolve(baseStorage, 'ocr-models');
-  const { access } = await import('node:fs/promises');
-  try {
-    for (const lang of config.ocrLang.split('+'))
-      await access(resolve(langPath, lang + '.traineddata.gz'));
-  } catch {
-    throw new AppError(
-      'Chưa có dữ liệu OCR. Chạy npm run ocr:prepare rồi xử lý lại tài liệu.',
-      'OCR_NOT_CONFIGURED',
-      503,
-    );
-  }
-  const worker = await createWorker(config.ocrLang, 1, {
-    langPath,
-    cachePath: langPath,
-    logger: () => {},
-  });
-  try {
-    const { data } = await worker.recognize(bytes);
-    return { text: data.text, confidence: data.confidence };
-  } finally {
-    await worker.terminate();
-  }
-}
-
-async function renderPagePng(page, { scale = 2.0, region = 'full' } = {}) {
-  const { createCanvas } = await import('@napi-rs/canvas');
-  let viewport = page.getViewport({ scale });
-  if (viewport.width * viewport.height > 24_000_000) {
-    const ratio = Math.sqrt(24_000_000 / (viewport.width * viewport.height));
-    viewport = page.getViewport({ scale: Math.max(1.0, scale * ratio) });
-  }
-  const fullW = Math.ceil(viewport.width);
-  const fullH = Math.ceil(viewport.height);
-  if (fullW * fullH > 24_000_000) {
-    throw new AppError('Trang PDF quá lớn để OCR.', 'PDF_DIMENSIONS');
-  }
-  const fullCanvas = createCanvas(fullW, fullH);
-  await page.render({ canvasContext: fullCanvas.getContext('2d'), viewport }).promise;
-
-  if (region === 'full') return fullCanvas.toBuffer('image/png');
-  const cropH = Math.max(1, Math.ceil(fullH * 0.52));
-  const yStart = region === 'bottom' ? Math.max(0, fullH - cropH) : 0;
-  const cropCanvas = createCanvas(fullW, cropH);
-  cropCanvas.getContext('2d').drawImage(fullCanvas, 0, yStart, fullW, cropH, 0, 0, fullW, cropH);
-  return cropCanvas.toBuffer('image/png');
-}
-
-function mergeMissingFromOcr(primary, ocrData) {
-  const filledFields = [];
-  const mergeKeys = [
-    'sellerTaxCode',
-    'sellerName',
-    'sellerAddress',
-    'buyerTaxCode',
-    'buyerName',
-    'buyerAddress',
-    'symbol',
-    'number',
-    'date',
-    'paymentMethod',
-    'subtotal',
-    'discountAmount',
-    'taxRate',
-    'taxAmount',
-    'total',
-  ];
-  for (const key of mergeKeys) {
-    if (!primary[key] && ocrData[key]) {
-      primary[key] = ocrData[key];
-      filledFields.push(key);
-    }
-  }
-  if (!primary.items.length && ocrData.items.length) {
-    primary.items = ocrData.items;
-    filledFields.push('items');
-  }
-  return filledFields;
-}
-
 export async function extractDocument(path, mime, options = {}) {
-  const runOcr = typeof options.ocrFn === 'function' ? options.ocrFn : ocrImage;
   const buffer = await readFile(path);
+  const runAi = typeof options.geminiFn === 'function' ? options.geminiFn : extractWithGemini;
+  const ai = (mimeType) => {
+    if (!config.gemini.enabled || !config.gemini.apiKey)
+      throw new AppError(
+        'Chưa cấu hình Gemini ở máy chủ để đọc tài liệu này.',
+        'AI_NOT_CONFIGURED',
+        503,
+      );
+    if (options.cloudAiAuthorized !== true)
+      throw new AppError(
+        'Cần cho phép gửi tệp hóa đơn này tới Gemini trước khi trích xuất.',
+        'AI_CONSENT_REQUIRED',
+        403,
+      );
+    return runAi(buffer, mimeType, { authorized: true });
+  };
   if (mime === 'application/xml') {
     const raw = buffer.toString('utf8');
     return { ...extractXML(raw), rawText: raw, method: 'xml' };
   }
-  if (mime.startsWith('image/')) {
-    const result = await runOcr(buffer);
-    const data = extractText(result.text);
-    return {
-      data,
-      rawText: result.text,
-      method: 'ocr',
-      metadata: {
-        invoiceType: data.invoiceType,
-        confidence: result.confidence,
-        notes: ['OCR có thể nhận dạng sai; cần kiểm tra với tài liệu gốc.'],
-      },
-    };
-  }
+  if (mime.startsWith('image/')) return ai(mime);
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
   const task = pdfjs.getDocument({
     data: new Uint8Array(buffer),
@@ -390,91 +307,159 @@ export async function extractDocument(path, mime, options = {}) {
         texts.push(rows.map((r) => r.text).join('\n'));
         methods.push('pdf_text');
       } else {
-        const png = await renderPagePng(page, { scale: 1.8, region: 'full' });
-        const result = await runOcr(png);
-        texts.push(result.text);
-        methods.push('ocr');
+        // Original scanned PDFs go directly to Gemini, never through implicit OCR.
+        methods.push('scanned');
+        texts.push('');
       }
     }
 
     let rawText = texts.join('\n');
     const data = extractText(rawText, { layoutPagesRows });
 
-    // Confidence-based targeted OCR fallback when pdf_text pages miss critical fields or items
+    // Gemini is needed only for scans or missing critical PDF text fields/items.
     const confidence = evaluateExtractionConfidence(data, methods);
-    const { missingCritical, shouldFallbackOcr } = confidence;
+    const { missingCritical } = confidence;
 
-    let ocrFallbackUsed = false;
-    let ocrFallbackFields = [];
-    const notes = ['Dữ liệu trích xuất cần được người dùng đối chiếu với bản gốc.'];
-
-    if (shouldFallbackOcr) {
+    if (methods.includes('scanned')) {
+      const result = await ai('application/pdf');
+      return {
+        ...result,
+        rawText,
+        metadata: {
+          ...result.metadata,
+          mode: 'direct_pdf',
+          pageCount: doc.numPages,
+          pdfTextData: structuredClone(data),
+          pageMethods: methods,
+        },
+      };
+    }
+    if (missingCritical.length > 0 || confidence.missingItemsDespiteTotal) {
+      const pdfTextData = structuredClone(data);
       try {
-        const missingOnlyTotals =
-          !data.total &&
-          ['sellerTaxCode', 'symbol', 'number', 'date'].every((k) => Boolean(data[k]));
-        const missingOnlyHeader =
-          Boolean(data.total) && data.items.length > 0 && missingCritical.length > 0;
-        const targets = [];
-
-        if (missingOnlyTotals) {
-          targets.push({ pageNum: doc.numPages, region: 'bottom' });
-        } else if (missingOnlyHeader) {
-          targets.push({ pageNum: 1, region: 'top' });
-        } else {
-          targets.push({ pageNum: 1, region: 'full' });
-          if (doc.numPages > 1 && !data.total) {
-            targets.push({ pageNum: doc.numPages, region: 'bottom' });
+        const result = await ai('application/pdf');
+        const sources = Object.fromEntries(
+          Object.keys(data)
+            .filter((key) => key !== 'items')
+            .map((key) => [key, data[key] ? 'pdf_text' : 'unreadable']),
+        );
+        const conflicts = [];
+        const differs = (field, a, b) => {
+          if (
+            [
+              'subtotal',
+              'discountAmount',
+              'taxAmount',
+              'total',
+              'quantity',
+              'unitPrice',
+              'amount',
+            ].includes(field)
+          ) {
+            try {
+              return !new Decimal(a).eq(b);
+            } catch {
+              /* Compare unreadable values as text. */
+            }
           }
+          return (
+            String(a ?? '')
+              .normalize('NFC')
+              .replace(/\s+/g, ' ')
+              .trim() !==
+            String(b ?? '')
+              .normalize('NFC')
+              .replace(/\s+/g, ' ')
+              .trim()
+          );
+        };
+        const supplied = new Set();
+        for (const key of Object.keys(data).filter((key) => key !== 'items')) {
+          if (!data[key] && result.data[key]) {
+            data[key] = result.data[key];
+            sources[key] = 'gemini';
+            supplied.add(key);
+          } else if (data[key] && result.data[key] && differs(key, data[key], result.data[key]))
+            conflicts.push({ field: key, code: 'AI_SOURCE_CONFLICT' });
         }
-
-        const ocrTexts = [];
-        for (const t of targets) {
-          const page = await doc.getPage(t.pageNum);
-          const png = await renderPagePng(page, { scale: 2.0, region: t.region });
-          const ocrRes = await runOcr(png);
-          if (ocrRes.text?.trim()) ocrTexts.push(ocrRes.text);
-        }
-
-        if (ocrTexts.length) {
-          const ocrJoined = ocrTexts.join('\n');
-          const ocrData = extractText(ocrJoined);
-          ocrFallbackFields = mergeMissingFromOcr(data, ocrData);
-          if (ocrFallbackFields.length) {
-            ocrFallbackUsed = true;
-            rawText = `${rawText}\n[OCR_FALLBACK]\n${ocrJoined}`.trim();
-            notes.push(
-              `Đã bổ sung trường còn thiếu bằng OCR có mục tiêu (${ocrFallbackFields.join(', ')}).`,
-            );
-          }
-        }
-      } catch (e) {
-        if (e instanceof AppError && e.code === 'OCR_NOT_CONFIGURED') {
-          notes.push('Chưa cấu hình dữ liệu OCR nên chưa thể chạy OCR bổ sung.');
+        if (!data.items.length && result.data.items.length) {
+          data.items = result.data.items;
+          sources.items = 'gemini';
+          supplied.add('items');
         } else {
-          notes.push('OCR bổ sung gặp lỗi; giữ nguyên dữ liệu trích xuất văn bản.');
+          sources.items = data.items.length ? 'pdf_text' : 'unreadable';
+          if (data.items.length && data.items.length !== result.data.items.length)
+            conflicts.push({ field: 'items', code: 'AI_SOURCE_CONFLICT' });
+          data.items.forEach((item, index) => {
+            if (!result.data.items[index]) return;
+            for (const field of ITEM_FIELDS)
+              if (differs(field, item[field], result.data.items[index][field]))
+                conflicts.push({ field: `items.${index}.${field}`, code: 'AI_SOURCE_CONFLICT' });
+          });
         }
+        const reviewFields = (result.metadata.reviewFields || []).filter((finding) => {
+          const key = finding.field.split('.')[0];
+          return supplied.has(key) || !(key === 'items' ? data.items.length : data[key]);
+        });
+        const fieldSources = { ...result.metadata.fieldSources, ...sources };
+        if (sources.items === 'pdf_text') {
+          for (const key of Object.keys(fieldSources))
+            if (key.startsWith('items.')) delete fieldSources[key];
+          data.items.forEach((item, index) => {
+            for (const field of ITEM_FIELDS)
+              fieldSources[`items.${index}.${field}`] = item[field] ? 'pdf_text' : 'unreadable';
+          });
+        }
+        return {
+          data,
+          rawText,
+          method: 'pdf_text_gemini',
+          metadata: {
+            ...result.metadata,
+            source: 'pdf_text+gemini',
+            mode: 'fallback',
+            pageCount: doc.numPages,
+            pdfTextData,
+            fieldSources,
+            reviewFields: [...reviewFields, ...conflicts],
+          },
+        };
+      } catch (error) {
+        // Consent must reach the UI so it can resume this same document automatically.
+        if (error instanceof AppError && error.code === 'AI_CONSENT_REQUIRED') throw error;
+        // Keep genuine PDF text on provider/configuration failure; never fall back to OCR.
+        return {
+          data,
+          rawText,
+          method: 'pdf_text',
+          metadata: {
+            source: 'pdf_text',
+            pageCount: doc.numPages,
+            pdfTextData,
+            aiFailure: { code: error instanceof AppError ? error.code : 'AI_UNAVAILABLE' },
+            reviewFields: missingCritical.map((field) => ({
+              field,
+              code: 'AI_FALLBACK_UNAVAILABLE',
+            })),
+            notes: [
+              'Chưa bổ sung được trường còn thiếu bằng AI; vui lòng kiểm tra và nhập thủ công.',
+            ],
+          },
+        };
       }
     }
-
-    const effectiveMethod =
-      ocrFallbackUsed || (methods.includes('pdf_text') && methods.includes('ocr'))
-        ? 'mixed'
-        : methods.every((x) => x === 'ocr')
-          ? 'ocr'
-          : 'pdf_text';
 
     return {
       data,
       rawText,
-      method: effectiveMethod,
+      method: 'pdf_text',
       metadata: {
         invoiceType: data.invoiceType,
         pageCount: doc.numPages,
         pageMethods: methods,
-        ocrFallbackUsed,
-        ocrFallbackFields,
-        notes,
+        ocrFallbackUsed: false,
+        ocrFallbackFields: [],
+        notes: ['Dữ liệu trích xuất cần được người dùng đối chiếu với bản gốc.'],
       },
     };
   } finally {
