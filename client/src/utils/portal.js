@@ -1,8 +1,8 @@
 export const PORTAL_OUTCOME_LABELS = {
   FOUND: 'MST đang hoạt động',
-  MATCH: 'Hợp lệ',
+  MATCH: 'Khớp trên Cổng thuế',
   MISMATCH: 'Không khớp / Bị hủy',
-  NOT_FOUND: 'MST ngừng / không tồn tại',
+  NOT_FOUND: 'Không tồn tại trên Cổng thuế',
   CAPTCHA_REJECTED: 'Sai mã CAPTCHA',
   UNAVAILABLE: 'Chưa xác định',
   UNRECOGNIZED_RESPONSE: 'Chưa đọc được phản hồi',
@@ -94,7 +94,7 @@ export function formatVerificationHistoryEntry(check, invoice) {
   let summary = '';
   if (check.kind === 'xml_portal') {
     if (check.outcome === 'MATCH') {
-      summary = 'Hóa đơn hợp lệ theo kết quả từ Cổng thuế.';
+      summary = 'Cổng thuế ghi nhận thông tin hóa đơn khớp.';
     } else if (check.outcome === 'MISMATCH') {
       summary = 'Có thông tin sai lệch hoặc hóa đơn không còn hiệu lực trên Cổng thuế.';
     } else if (check.outcome === 'NOT_FOUND') {

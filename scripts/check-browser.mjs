@@ -21,7 +21,8 @@ Object.assign(process.env, {
 const { pool } = await import('../server/src/config/database.js');
 const { createProductApp } = await import('../server/src/app.js');
 const { config } = await import('../server/src/config/env.js');
-const { createViettelKkkntPdfAndXml } = await import('../server/test/fixtures/pdf-fixture-builder.js');
+const { createViettelKkkntPdfAndXml } =
+  await import('../server/test/fixtures/pdf-fixture-builder.js');
 
 await pool.query('TRUNCATE users CASCADE');
 const server = createProductApp().listen(0, '127.0.0.1');
@@ -39,6 +40,29 @@ const samplePdfPath = `${dir}/sample-0109990001-1C26TMA-28.pdf`;
 const sampleXmlPath = `${dir}/sample-0109990001-1C26TMA-28.xml`;
 await writeFile(samplePdfPath, fixture.pdf);
 await writeFile(sampleXmlPath, fixture.xml, 'utf8');
+const { signXml } = await import('../server/test/fixtures/signed-xml.js');
+const syntheticUnsigned = fixture.xml
+  .replace(/<DSCKS>[\s\S]*?<\/DSCKS>/, '')
+  .replace('<DLHDon>', '<DLHDon Id="2918dc62-0279-4acc-9f19-1886202a2bf5">')
+  .replace('</HDon>', '<SigningTime Id="signing-time">2026-11-25T16:21:10</SigningTime></HDon>');
+const signedPaths = ["//*[local-name()='DLHDon']", "//*[local-name()='SigningTime']"];
+const sellerOnlyPath = `${dir}/seller-only.xml`;
+const withBuyerPath = `${dir}/seller-and-buyer.xml`;
+const unsignedPath = `${dir}/unsigned.xml`;
+const unverifiedPath = `${dir}/unverified.xml`;
+await writeFile(unsignedPath, syntheticUnsigned);
+await writeFile(
+  unverifiedPath,
+  signXml(syntheticUnsigned, 'NBan', signedPaths).replace(
+    /<X509Certificate>.*?<\/X509Certificate>/s,
+    '',
+  ),
+);
+await writeFile(sellerOnlyPath, signXml(syntheticUnsigned, 'NBan', signedPaths));
+const buyerSigned = signXml(syntheticUnsigned, 'CQT', signedPaths)
+  .replace('<CQT>', '<NMua>')
+  .replace('</CQT>', '</NMua>');
+await writeFile(withBuyerPath, signXml(buyerSigned, 'NBan', signedPaths));
 
 try {
   browser = await chromium.launch({ headless: true });
@@ -62,9 +86,7 @@ try {
   ).toBeVisible();
 
   // PDF dropzone sẵn sàng ngay cả khi chưa tải XML hoặc bill mua hàng
-  await expect(
-    page.getByRole('button', { name: /Kéo thả tệp PDF hóa đơn vào đây/ }),
-  ).toBeEnabled();
+  await expect(page.getByRole('button', { name: /Kéo thả tệp PDF hóa đơn vào đây/ })).toBeEnabled();
 
   // Có thể xem trước XML tùy chọn rồi bỏ chọn để tiếp nhận chỉ với PDF
   await page.locator('input[aria-label="Chọn tệp XML hóa đơn"]').setInputFiles(sampleXmlPath);
@@ -73,10 +95,79 @@ try {
   const xmlDialog = page.getByRole('dialog');
   await expect(xmlDialog).toBeVisible();
   await expect(xmlDialog.getByText('Hàng hóa nông sản mẫu')).toBeVisible();
+  await expect(
+    xmlDialog
+      .locator('footer > div')
+      .nth(1)
+      .getByRole('group', { name: 'Chữ ký người bán', exact: true }),
+  ).toContainText('Chữ ký số hoặc dữ liệu không khớp');
+  await expect(xmlDialog.getByRole('group', { name: 'Chữ ký người mua', exact: true })).toHaveCount(
+    0,
+  );
+  await expect(xmlDialog.getByText(/Cổng thuế|Kiểm tra chữ ký số/)).toHaveCount(0);
   await xmlDialog.getByRole('button', { name: 'Đóng', exact: true }).click();
   await expect(xmlDialog).not.toBeVisible();
   await page.getByRole('button', { name: 'Xóa tệp XML đã chọn', exact: true }).click();
   await expect(page.getByText('Đã đọc XML', { exact: true })).toHaveCount(0);
+
+  // Local party results are available in the upload preview, before a portal session exists.
+  for (const [path, hasBuyer] of [
+    [sellerOnlyPath, false],
+    [withBuyerPath, true],
+  ]) {
+    await page.locator('input[aria-label="Chọn tệp XML hóa đơn"]').setInputFiles(path);
+    await expect(page.getByText('Đã đọc XML', { exact: true })).toBeVisible();
+    await expect(page.getByText('Dữ liệu khớp chữ ký số', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Xem XML', exact: true }).click();
+    const footer = page.getByRole('dialog').locator('footer');
+    const sellerColumn = footer.locator(':scope > div').nth(1);
+    await expect(sellerColumn.getByText('Người bán hàng', { exact: true })).toBeVisible();
+    await expect(
+      sellerColumn.getByRole('group', { name: 'Chữ ký người bán', exact: true }),
+    ).toContainText('Dữ liệu khớp chữ ký số');
+    await expect(sellerColumn).toContainText('Người ký: SmartBill Synthetic Test Only');
+    await expect(sellerColumn).toContainText('Ngày ký: 25/11/2026');
+    await expect(
+      sellerColumn.getByRole('img', { name: 'Dữ liệu khớp chữ ký số', exact: true }),
+    ).toHaveCount(1);
+    const buyerColumn = footer.locator(':scope > div').nth(0);
+    await expect(
+      buyerColumn.getByRole('group', { name: 'Chữ ký người mua', exact: true }),
+    ).toHaveCount(hasBuyer ? 1 : 0);
+    if (hasBuyer) {
+      await expect(buyerColumn).toContainText('Dữ liệu khớp chữ ký số');
+      await expect(buyerColumn).toContainText('Người ký: SmartBill Synthetic Authority Only');
+      await expect(buyerColumn).toContainText('Ngày ký: 25/11/2026');
+      await expect(
+        buyerColumn.getByRole('img', { name: 'Dữ liệu khớp chữ ký số', exact: true }),
+      ).toHaveCount(1);
+    }
+    if (!hasBuyer)
+      await page.getByRole('dialog').screenshot({ path: `${dir}/signature-stamp.png` });
+    await expect(footer.locator(':scope > div')).toHaveCount(2);
+    await expect(footer).not.toContainText(/hợp lệ|Cổng thuế|chứng thư|thu hồi|bao phủ|máy chủ/i);
+    await page.getByRole('dialog').getByRole('button', { name: 'Đóng', exact: true }).click();
+    await page.getByRole('button', { name: 'Xóa tệp XML đã chọn', exact: true }).click();
+  }
+
+  for (const [path, label] of [
+    [unsignedPath, 'Không có chữ ký số'],
+    [unverifiedPath, 'Chưa có kết quả kiểm tra'],
+  ]) {
+    await page.locator('input[aria-label="Chọn tệp XML hóa đơn"]').setInputFiles(path);
+    await expect(page.getByText(label, { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Xem XML', exact: true }).click();
+    const signature = page
+      .getByRole('dialog')
+      .getByRole('group', { name: 'Chữ ký người bán', exact: true });
+    await expect(signature).toContainText(label);
+    await expect(
+      signature.getByRole('img', { name: 'Dữ liệu khớp chữ ký số', exact: true }),
+    ).toHaveCount(0);
+    await expect(signature.locator('time')).toHaveCount(0);
+    await page.getByRole('dialog').getByRole('button', { name: 'Đóng', exact: true }).click();
+    await page.getByRole('button', { name: 'Xóa tệp XML đã chọn', exact: true }).click();
+  }
 
   // Mở thử modal bill mua hàng tùy chọn và đóng vẫn tiếp tục tạo hồ sơ từ PDF
   await page.getByRole('button', { name: 'Thêm bill mua hàng', exact: true }).last().click();
@@ -86,9 +177,7 @@ try {
   await expect(billModal).not.toBeVisible();
 
   // Tải PDF trực tiếp không cần XML và không cần bill -> tạo hồ sơ và trích xuất thành công
-  await page
-    .locator('input[aria-label="Tải lên tài liệu hóa đơn"]')
-    .setInputFiles(samplePdfPath);
+  await page.locator('input[aria-label="Tải lên tài liệu hóa đơn"]').setInputFiles(samplePdfPath);
   await page.waitForURL(/\/invoices\/[a-f0-9-]+/);
 
   await expect(page.getByLabel('Mã số thuế', { exact: true }).first()).toHaveValue('0109990001', {
@@ -163,7 +252,9 @@ try {
 
   // Tab Đối chiếu: tóm tắt thành công gọn, xem các mục đã khớp và thêm bill tùy chọn qua modal
   await page.getByRole('button', { name: /Xem chi tiết/ }).click();
-  await expect(page.getByRole('button', { name: 'Thu gọn các mục đã khớp', exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Thu gọn các mục đã khớp', exact: true }),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Thêm bill mua hàng', exact: true }).last().click();
   const wsBillModal = page.getByRole('dialog');
   await wsBillModal.getByPlaceholder('10 hoặc 13 chữ số, ví dụ 6001621201').fill('0109990001');
@@ -234,6 +325,11 @@ try {
 
   await page.reload();
   await page.getByRole('button', { name: 'Cổng thuế', exact: true }).click();
+  await expect(page.locator('section[aria-label="Kiểm tra chữ ký số"]').first()).toContainText(
+    'Chữ ký số hoặc dữ liệu không khớp',
+  );
+  const signatureSection = page.locator('section[aria-label="Kiểm tra chữ ký số"]').first();
+  await expect(signatureSection).not.toContainText(/bao phủ|chứng thư|thu hồi|máy chủ|backend/i);
   await expect(page.getByText('4.248.986.000 ₫').first()).toBeVisible();
   await expect(page.getByText(/Đối chiếu tự động XML – Cổng thuế/)).toBeVisible();
   await expect(page.getByText(/6 trường khớp · 4 trường chưa đủ thông tin/)).toBeVisible();
@@ -256,27 +352,177 @@ try {
 
   await page.getByRole('button', { name: 'XML tham chiếu', exact: true }).click();
   const xmlPreview = page.getByRole('region', { name: 'Bản xem hóa đơn từ XML' });
-  await expect(xmlPreview.getByText('Chưa xác minh chữ ký số XML')).toHaveCount(0);
-  await expect(xmlPreview.getByText('Thông tin chữ ký số hợp lệ.')).toBeVisible();
-  await expect(xmlPreview.getByText(/Ngày ký: 06\/08\/2026/)).toBeVisible();
+  await expect(
+    xmlPreview.getByRole('group', { name: 'Chữ ký người bán', exact: true }),
+  ).toContainText('Chữ ký số hoặc dữ liệu không khớp');
+  await expect(
+    xmlPreview.getByRole('group', { name: 'Chữ ký người mua', exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    xmlPreview.getByText(/Cổng thuế|Thông tin chữ ký số hợp lệ|Kiểm tra chữ ký số/),
+  ).toHaveCount(0);
+
+  await expect(
+    xmlPreview.getByRole('img', { name: 'Dữ liệu khớp chữ ký số', exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByText('Hóa đơn đáp ứng các điều kiện kiểm tra.', { exact: true }),
+  ).toHaveCount(0);
+
+  // A missing-invoice toast is portal evidence only; it must not change XML integrity.
+  const failureSession = await page.evaluate(async (invId) => {
+    return (await fetch(`/api/invoices/${invId}/connector-sessions`, { method: 'POST' })).json();
+  }, invoiceId);
+  const notification = await fetch(`${base}/api/connector/submissions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: 'moz-extension://smartbill-browser-test',
+    },
+    body: JSON.stringify({
+      token: failureSession.token,
+      payload: {
+        capturedAt: new Date().toISOString(),
+        page: { url: 'https://hoadondientu.gdt.gov.vn/' },
+        binding: { sessionId: failureSession.sessionId, xmlSha256: failureSession.xmlSha256 },
+        failure: { code: 'NOT_FOUND', message: 'Không tồn tại hóa đơn' },
+      },
+    }),
+  });
+  expect(notification.ok).toBe(true);
+  await page.reload();
+  await page.getByRole('button', { name: 'Cổng thuế', exact: true }).click();
+  await expect(
+    page.getByText('Không tồn tại hóa đơn trên Cổng thuế.', { exact: true }).first(),
+  ).toBeVisible();
+  await expect(page.getByText(/gian lận|giả mạo|bị sửa đổi/i)).toHaveCount(0);
+  await expect(page.locator('section[aria-label="Kiểm tra chữ ký số"]').first()).toContainText(
+    'Chữ ký số hoặc dữ liệu không khớp',
+  );
+  await page.getByRole('button', { name: 'XML tham chiếu', exact: true }).click();
 
   // Thay thế XML -> kết quả Cổng thuế và chữ ký số cho XML cũ bị vô hiệu hóa
   const replacedXmlPath = `${dir}/sample-replaced-v2.xml`;
-  await writeFile(replacedXmlPath, fixture.xml + '\n<!-- v2 -->', 'utf8');
+  await writeFile(
+    replacedXmlPath,
+    signXml(signXml(syntheticUnsigned, 'NBan', signedPaths), 'CQT', signedPaths),
+    'utf8',
+  );
   await page.getByRole('button', { name: /Đối chiếu/ }).click();
-  await page.locator('input[aria-label="Cập nhật tệp XML tham chiếu"]').setInputFiles(replacedXmlPath);
+  await page
+    .locator('input[aria-label="Cập nhật tệp XML tham chiếu"]')
+    .setInputFiles(replacedXmlPath);
   await expect(page.getByText('Khớp PDF · XML', { exact: true }).first()).toBeVisible({
     timeout: 15000,
   });
   await expect(
-    xmlPreview.getByText('Tệp XML đã được thay thế — cần kiểm tra lại trên Cổng thuế.'),
-  ).toBeVisible();
+    xmlPreview.getByRole('group', { name: 'Chữ ký người bán', exact: true }),
+  ).toContainText('Dữ liệu khớp chữ ký số');
+  await expect(
+    xmlPreview.getByRole('group', { name: 'Chữ ký người mua', exact: true }),
+  ).toHaveCount(0);
+  await expect(xmlPreview.getByText(/Cổng thuế|Kiểm tra chữ ký số/)).toHaveCount(0);
   await page.getByRole('button', { name: 'Cổng thuế', exact: true }).click();
   await expect(page.getByText(/Tệp XML đã được thay thế\./)).toBeVisible();
+  await expect(page.locator('section[aria-label="Kiểm tra chữ ký số"]').first()).toContainText(
+    'Dữ liệu khớp chữ ký số',
+  );
+  await expect(page.locator('section[aria-label="Kiểm tra chữ ký số"]').first()).not.toContainText(
+    /hợp lệ|bao phủ|chứng thư|thu hồi|máy chủ|backend/i,
+  );
+  await expect(
+    page.getByText('Vui lòng kiểm tra hóa đơn trên Cổng thuế.', { exact: true }),
+  ).toBeVisible();
+  const currentInvoice = await page.evaluate(
+    async (id) => (await fetch(`/api/invoices/${id}`)).json(),
+    invoiceId,
+  );
+  const successfulSession = await page.evaluate(
+    async (id) =>
+      (await fetch(`/api/invoices/${id}/connector-sessions`, { method: 'POST' })).json(),
+    invoiceId,
+  );
+  const successfulResponse = await fetch(`${base}/api/connector/submissions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: 'moz-extension://smartbill-browser-test',
+    },
+    body: JSON.stringify({
+      token: successfulSession.token,
+      payload: {
+        capturedAt: new Date().toISOString(),
+        page: { url: 'https://hoadondientu.gdt.gov.vn/' },
+        xmlSupplied: {
+          sellerTaxCode: currentInvoice.data.sellerTaxCode,
+          invoiceSymbol: currentInvoice.data.symbol,
+          invoiceNumber: currentInvoice.data.number,
+          totalAmountText: currentInvoice.data.total,
+        },
+        portalReturned: {
+          totalAmountText: currentInvoice.data.total,
+          invoiceSymbol: currentInvoice.data.symbol,
+          invoiceNumber: currentInvoice.data.number,
+          issueDateText: currentInvoice.data.date,
+          issuanceAndCodeStatus: 'Hóa đơn đã được cấp mã của cơ quan thuế.',
+          sellerTaxpayer: {
+            taxCode: currentInvoice.data.sellerTaxCode,
+            name: currentInvoice.data.sellerName,
+            address: currentInvoice.data.sellerAddress,
+            activityStatus: 'NNT đang hoạt động',
+          },
+          buyerTaxpayer: {
+            taxCode: currentInvoice.data.buyerTaxCode,
+            name: currentInvoice.data.buyerName,
+            address: currentInvoice.data.buyerAddress,
+          },
+        },
+      },
+    }),
+  });
+  expect(successfulResponse.ok).toBe(true);
+  await page.reload();
+  await expect(
+    page.getByText('Hóa đơn đáp ứng các điều kiện kiểm tra.', { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText('Vui lòng kiểm tra hóa đơn trên Cổng thuế.', { exact: true }),
+  ).toHaveCount(0);
+  const notFoundSession = await page.evaluate(
+    async (id) =>
+      (await fetch(`/api/invoices/${id}/connector-sessions`, { method: 'POST' })).json(),
+    invoiceId,
+  );
+  const notFound = await fetch(`${base}/api/connector/submissions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: 'moz-extension://smartbill-browser-test',
+    },
+    body: JSON.stringify({
+      token: notFoundSession.token,
+      payload: {
+        capturedAt: new Date().toISOString(),
+        page: { url: 'https://hoadondientu.gdt.gov.vn/' },
+        binding: { sessionId: notFoundSession.sessionId, xmlSha256: notFoundSession.xmlSha256 },
+        failure: { code: 'NOT_FOUND', message: 'Không tồn tại hóa đơn' },
+      },
+    }),
+  });
+  expect(notFound.ok).toBe(true);
+  await page.reload();
+  await expect(
+    page.getByText('Hóa đơn đáp ứng các điều kiện kiểm tra.', { exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByText('Không tồn tại hóa đơn trên Cổng thuế.', { exact: true }).first(),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Cổng thuế', exact: true }).click();
+
   await page.getByRole('button', { name: 'PDF gốc', exact: true }).click();
 
   await page.getByRole('button', { name: /Công cụ bổ sung/ }).click();
-  await expect(page.getByText(/Hóa đơn hợp lệ theo kết quả từ Cổng thuế/)).toBeVisible();
+  await expect(page.getByText(/Cổng thuế ghi nhận thông tin hóa đơn khớp/).first()).toBeVisible();
   await expect(page.getByText(/\b(DOM|API|backend|extension_dom)\b/i)).toHaveCount(0);
 
   // Ghi nhận bổ sung thủ công trước khi gửi xét duyệt

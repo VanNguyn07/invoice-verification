@@ -1,3 +1,5 @@
+import { invoiceVerificationMessage } from '../utils/verification';
+import { getActiveXmlPortalCheck } from '../utils/portal';
 import { useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
@@ -32,6 +34,8 @@ const GROUP_LABELS = {
 export function ReconciliationBanner({ state, onOpenTab, onOpenBillModal }) {
   const { invoice, busy, replaceXml } = state;
   const bannerXmlRef = useRef(null);
+  const verification = invoiceVerificationMessage(invoice, state.dirty);
+  const portal = getActiveXmlPortalCheck(invoice);
   const xmlRec = invoice?.xmlReconciliation;
   const billRec = invoice?.billReconciliation;
   const isProcessing = ['queued', 'processing'].includes(invoice?.processing_state);
@@ -64,6 +68,16 @@ export function ReconciliationBanner({ state, onOpenTab, onOpenBillModal }) {
   } else if (isProcessing) {
     boxClass = 'border-slate-200 bg-slate-50 text-slate-700';
     Icon = LoaderCircle;
+  }
+
+  if (xmlRec?.status !== 'MISMATCHED') {
+    if (portal && portal.outcome !== 'MATCH') {
+      boxClass = 'border-amber-200 bg-amber-50/80 text-amber-950';
+      Icon = TriangleAlert;
+    } else if (!portal && isCleanMatch) {
+      boxClass = 'border-slate-200 bg-slate-50/70 text-slate-800';
+      Icon = Info;
+    }
   }
 
   return (
@@ -106,6 +120,23 @@ export function ReconciliationBanner({ state, onOpenTab, onOpenBillModal }) {
               </span>
             )}
           </div>
+          {!portal && (
+            <p className="text-xs font-medium" role="status">
+              Vui lòng kiểm tra hóa đơn trên Cổng thuế.
+            </p>
+          )}
+
+          {portal && portal.outcome !== 'MATCH' && (
+            <p className="text-xs font-medium" role="status">
+              {verification.text}
+            </p>
+          )}
+
+          {verification.status === 'success' && (
+            <p className="text-xs font-medium" role="status">
+              {verification.text}
+            </p>
+          )}
           {hasBillWarning && (
             <p className="text-[11px] text-amber-900">
               Bill mua hàng: {reconciliationMeta[billRec.status]?.label}

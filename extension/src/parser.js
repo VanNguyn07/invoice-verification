@@ -11,7 +11,9 @@
   }
 
   function stripLeadingBullet(text) {
-    return cleanText(text).replace(/^[-•]\s*/, '').trim();
+    return cleanText(text)
+      .replace(/^[-•]\s*/, '')
+      .trim();
   }
 
   function fold(text) {
@@ -32,7 +34,9 @@
   function findResultContainer(doc) {
     if (!doc) return null;
     const headings = Array.from(doc.querySelectorAll('h1, h2, h3, h4'));
-    const targetHeading = headings.find((el) => fold(el.textContent).includes(fold(RESULT_HEADING)));
+    const targetHeading = headings.find((el) =>
+      fold(el.textContent).includes(fold(RESULT_HEADING)),
+    );
     if (!targetHeading) return null;
 
     const mainPage = targetHeading.closest('.main-page');
@@ -185,7 +189,8 @@
       } else if (f.startsWith('hieu luc:')) {
         const val = valueAfterColon(text);
         current.validityText = val || null;
-        const m = val.match(/^tu\s+(.+?)\s+den\s+(.+)$/i) || fold(val).match(/^tu\s+(.+?)\s+den\s+(.+)$/i);
+        const m =
+          val.match(/^tu\s+(.+?)\s+den\s+(.+)$/i) || fold(val).match(/^tu\s+(.+?)\s+den\s+(.+)$/i);
         if (m) {
           const splitDen = val.split(/\s+đến\s+/i);
           if (splitDen.length === 2) {
@@ -321,6 +326,40 @@
   }
 
   function extractFromDocument(doc, pageUrl = '') {
+    const notification = Array.from(
+      doc.querySelectorAll(
+        '[role="alert"], .ant-notification-notice, .ant-message-notice, .ant-modal-body, .p-toast-message, .p-message, .toast, .notification',
+      ),
+    )
+      .filter(
+        (node) =>
+          !node.hidden &&
+          node.getAttribute('aria-hidden') !== 'true' &&
+          node.style.display !== 'none' &&
+          node.getClientRects().length > 0,
+      )
+      .map((node) => cleanText(node.textContent))
+      .filter(Boolean)
+      .join(' ');
+    const folded = fold(notification).toLowerCase();
+    const failureCode = /khong ton tai hoa don|hoa don khong ton tai/.test(folded)
+      ? 'NOT_FOUND'
+      : /captcha|ma xac (?:nhan|thuc|minh)/.test(folded) &&
+          /sai|khong (?:dung|hop le)|het han/.test(folded)
+        ? 'CAPTCHA_REJECTED'
+        : /network|failed to fetch|loi ket noi|mat ket noi|khong the ket noi/.test(folded)
+          ? 'NETWORK_ERROR'
+          : /khong co ket qua|dich vu.*khong kha dung|tam thoi.*gian doan/.test(folded)
+            ? 'UNAVAILABLE'
+            : null;
+    if (failureCode)
+      return {
+        schemaVersion: '1.0',
+        capturedAt: new Date().toISOString(),
+        fingerprint: `${failureCode}|${notification}`,
+        page: { url: pageUrl, title: doc.title },
+        failure: { code: failureCode, message: notification.slice(0, 1000) },
+      };
     const container = findResultContainer(doc);
     if (!container) return null;
 

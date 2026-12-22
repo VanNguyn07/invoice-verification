@@ -16,7 +16,7 @@ import {
 import { useUpload, useSettings } from '../hooks/useInvoices';
 import { invoiceService } from '../services/invoice.service';
 import { PageHeading, Alert, Button, Modal, Badge, money } from '../components/ui';
-import XmlInvoicePreview from '../components/XmlInvoicePreview';
+import XmlInvoicePreview, { signatureLabels } from '../components/XmlInvoicePreview';
 import PurchaseBillForm from '../components/PurchaseBillForm';
 import {
   emptyBill,
@@ -462,9 +462,8 @@ export default function Upload() {
                       {money(xmlPreview.data.total)} ₫
                     </p>
                     <p className="text-[10px] text-slate-500">
-                      {xmlPreview.signaturePresent
-                        ? 'XML có khối chữ ký số (chưa xác minh)'
-                        : 'XML chưa có khối chữ ký số'}
+                      {signatureLabels[xmlPreview.extras?.signatureVerification?.status] ||
+                        signatureLabels.unverified}
                     </p>
                   </div>
                 </div>
@@ -584,7 +583,11 @@ export default function Upload() {
           onClose={() => setShowXmlModal(false)}
         >
           <div className="-m-6">
-            <XmlInvoicePreview data={xmlPreview.data} fields={xmlPreview.preview} />
+            <XmlInvoicePreview
+              data={xmlPreview.data}
+              fields={xmlPreview.preview}
+              extras={xmlPreview.extras}
+            />
           </div>
         </Modal>
       )}

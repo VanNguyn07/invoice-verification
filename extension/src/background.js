@@ -76,7 +76,10 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           token: session.token,
-          payload: result,
+          payload: {
+            ...result,
+            binding: { sessionId: session.sessionId, xmlSha256: session.xmlSha256 },
+          },
         }),
       });
       const body = await response.json().catch(() => ({}));
@@ -150,14 +153,14 @@
       return { ok: false, error: 'Không mở được tab Cổng thuế.' };
     }
     const submissionEndpoint =
-      session.submissionEndpoint ||
-      `${session.appOrigin || ''}/api/connector/submissions`;
+      session.submissionEndpoint || `${session.appOrigin || ''}/api/connector/submissions`;
     const bound = {
       sessionId: session.sessionId,
       token: session.token,
       submissionEndpoint,
       portalUrl: session.portalUrl,
       expectedIdentity: session.expectedIdentity || {},
+      xmlSha256: session.xmlSha256,
       expiresAt: session.expiresAt,
       invoiceId: session.invoiceId,
       sourceTabId: senderTabId ?? null,
@@ -180,9 +183,7 @@
         extApi.storage.local.get(null),
         extApi.tabs?.query ? extApi.tabs.query({}) : Promise.resolve([]),
       ]);
-      const openIds = new Set(
-        (openTabs || []).map((t) => t?.id).filter((id) => id != null),
-      );
+      const openIds = new Set((openTabs || []).map((t) => t?.id).filter((id) => id != null));
       const keysToRemove = [];
       for (const key of Object.keys(allStored || {})) {
         if (key === 'lastResult') {
@@ -221,12 +222,16 @@
     }
 
     if (message?.type === 'TAB_RESULT_CLEARED' && senderTabId != null) {
-      void clearTabState(senderTabId, { clearSession: false }).then(() => sendResponse({ ok: true }));
+      void clearTabState(senderTabId, { clearSession: false }).then(() =>
+        sendResponse({ ok: true }),
+      );
       return true;
     }
 
     if (message?.type === 'CLEAR_TAB_RESULT' && message.tabId != null) {
-      void clearTabState(message.tabId, { clearSession: false }).then(() => sendResponse({ ok: true }));
+      void clearTabState(message.tabId, { clearSession: false }).then(() =>
+        sendResponse({ ok: true }),
+      );
       return true;
     }
 
@@ -241,7 +246,13 @@
 
   if (extApi.tabs?.onUpdated) {
     extApi.tabs.onUpdated.addListener((tabId, changeInfo) => {
-      if (changeInfo?.url && !changeInfo.url.startsWith('https://hoadondientu.gdt.gov.vn')) {
+      let portalOrigin = false;
+      try {
+        portalOrigin = new URL(changeInfo?.url).origin === 'https://hoadondientu.gdt.gov.vn';
+      } catch {
+        /* loading event may omit URL */
+      }
+      if (changeInfo?.url && !portalOrigin) {
         void clearTabState(tabId, { clearSession: true });
       } else if (changeInfo?.status === 'loading') {
         void clearTabState(tabId, { clearSession: false });

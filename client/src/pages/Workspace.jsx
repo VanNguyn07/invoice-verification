@@ -34,7 +34,6 @@ import SourceChecks from '../components/SourceChecks';
 import ReconciliationPanel, { ReconciliationBanner } from '../components/ReconciliationPanel';
 import PdfViewer from '../components/PdfViewer';
 import XmlInvoicePreview from '../components/XmlInvoicePreview';
-import { getActiveXmlPortalCheck, hasSupersededXmlPortalCheck } from '../utils/portal';
 
 const groups = [
   [
@@ -133,9 +132,6 @@ export default function Workspace() {
     /^2[CK]/.test(String(d?.symbol || '').trim().toUpperCase());
   const hasVatValues = Boolean(d?.subtotal || d?.taxRate || d?.taxAmount);
   const showFullTaxFields = !isSalesInvoice || hasVatValues || showSalesTaxDetails;
-
-  const activeXmlPortalCheck = getActiveXmlPortalCheck(i);
-  const supersededXmlPortal = hasSupersededXmlPortalCheck(i);
 
   function openBillModal() {
     if (!s.billDraft) s.startBill();
@@ -347,8 +343,6 @@ export default function Workspace() {
                 data={hasXmlRef ? i.xmlReference.data : i.extraction?.extracted_data}
                 fields={hasXmlRef ? i.xmlReference.preview : i.extraction?.metadata?.xmlPreview}
                 extras={hasXmlRef ? i.xmlReference.extras : i.extraction?.metadata}
-                portalCheck={activeXmlPortalCheck}
-                hasSupersededPortal={supersededXmlPortal}
                 processing={!hasXmlRef && processing}
               />
             ) : i.mime_type === 'application/pdf' ? (
