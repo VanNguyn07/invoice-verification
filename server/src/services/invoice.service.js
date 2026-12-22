@@ -80,7 +80,13 @@ export async function previewXml(userId, file) {
   };
 }
 
-export async function upload(user, file, rawBill = null, xmlFile = null) {
+export async function upload(
+  user,
+  file,
+  rawBill = null,
+  xmlFile = null,
+  { cloudAiConsent = false } = {},
+) {
   let normalizedBill = null;
   if (rawBill != null && rawBill !== '') {
     let parsedBill = rawBill;
@@ -104,6 +110,14 @@ export async function upload(user, file, rawBill = null, xmlFile = null) {
         user,
         await model.insertDocument(c, doc, user, 'invoice'),
       );
+      if (cloudAiConsent === true && doc.mime !== 'application/xml') {
+        await model.audit(c, user, invoiceId, 'cloud_ai_authorized', {
+          provider: 'gemini',
+          scope: 'primary_document',
+          documentSha256: doc.hash,
+          policyVersion: 1,
+        });
+      }
       if (xmlDoc && parsedXml) {
         const xmlDocumentId = await model.insertDocument(c, xmlDoc, user, 'xml_reference');
         const xmlRef = await xmlModel.upsertXmlReference(c, {
@@ -178,11 +192,62 @@ export async function processInvoice(id) {
     if (!row) return;
     const doc = (await pool.query('SELECT * FROM documents WHERE id=$1', [row.document_id]))
       .rows[0];
-    const extracted = await extractDocument(filePath(doc.storage_key), doc.mime_type);
-    const data = sanitizeInvoice(extracted.data);
+    const authorization = await pool.query(
+      "SELECT 1 FROM audit_logs WHERE invoice_id=$1 AND user_id=$2 AND action='cloud_ai_authorized' AND details->>'documentSha256'=$3 AND details->>'provider'='gemini' AND details->>'scope'='primary_document' LIMIT 1",
+      [id, row.owner_id, doc.sha256],
+    );
+    const extracted = await extractDocument(filePath(doc.storage_key), doc.mime_type, {
+      cloudAiAuthorized: authorization.rowCount > 0,
+    });
+    const aiExtraction = Boolean(extracted.metadata?.originalInvoice);
+    const data = sanitizeInvoice(extracted.data, { preserveMissingCurrency: aiExtraction });
     await transaction(async (c) => {
       const invoice = await owned(c, id, row.owner_id, true);
       const validation = validateInvoice(data, { duplicate: await model.duplicate(c, id, data) });
+      for (const finding of extracted.metadata?.reviewFields || []) {
+        if (
+          finding.code === 'AI_UNREADABLE' &&
+          ![
+            'sellerTaxCode',
+            'sellerName',
+            'symbol',
+            'number',
+            'date',
+            'total',
+            'currency',
+            'items',
+          ].includes(finding.field) &&
+          !/^items\.\d+\.(description|quantity|unitPrice|amount)$/.test(finding.field)
+        )
+          continue;
+        if (
+          validation.findings.some(
+            (existing) => existing.field === finding.field && existing.code === 'REQUIRED',
+          )
+        )
+          continue;
+        validation.findings.push({
+          severity: 'warning',
+          code: finding.code,
+          field: finding.field,
+          message:
+            finding.code === 'AI_SOURCE_CONFLICT'
+              ? 'Kết quả đọc từ văn bản và AI chưa thống nhất. Đã giữ giá trị gốc; vui lòng đối chiếu tài liệu.'
+              : 'Trường này chưa đọc rõ hoặc cần xác nhận. Vui lòng kiểm tra tài liệu gốc.',
+        });
+      }
+      if (aiExtraction)
+        validation.findings.push({
+          severity: 'warning',
+          code: 'AI_MANUAL_REVIEW',
+          field: null,
+          message: 'Dữ liệu do AI trích xuất; vui lòng đối chiếu tài liệu gốc trước khi xét duyệt.',
+        });
+      validation.state = validation.findings.some((finding) => finding.severity === 'error')
+        ? 'errors'
+        : validation.findings.length
+          ? 'warnings'
+          : 'passed';
       await model.saveData(c, id, data, invoice.data_version, validation);
       await c.query(
         'INSERT INTO extraction_runs(id,invoice_id,method,raw_text,extracted_data,metadata,status) VALUES($1,$2,$3,$4,$5,$6,$7)',
@@ -303,7 +368,14 @@ export async function save(id, user, body) {
         'EDIT_STATE',
         409,
       );
-    const data = sanitizeInvoice(body.data);
+    const extraction = await c.query(
+      'SELECT id,method,raw_text,extracted_data,metadata,status,created_at FROM extraction_runs WHERE invoice_id=$1 ORDER BY created_at DESC LIMIT 1',
+      [id],
+    );
+    const latestRun = extraction.rows[0] || null;
+    const data = sanitizeInvoice(body.data, {
+      preserveMissingCurrency: Boolean(latestRun?.metadata?.originalInvoice),
+    });
     const version = invoice.data_version + 1;
     const validation = validateInvoice(data, { duplicate: await model.duplicate(c, id, data) });
     await model.saveData(c, id, data, version, validation);
@@ -316,11 +388,6 @@ export async function save(id, user, body) {
     });
     const xmlRef = await xmlModel.getXmlReferenceByInvoice(c, id, user, false);
     const bill = await billModel.getBillByInvoice(c, id, user, true);
-    const extraction = await c.query(
-      'SELECT id,method,raw_text,extracted_data,metadata,status,created_at FROM extraction_runs WHERE invoice_id=$1 ORDER BY created_at DESC LIMIT 1',
-      [id],
-    );
-    const latestRun = extraction.rows[0] || null;
     if (xmlRef) {
       const xmlRec = reconcilePdfWithXml({
         pdfData: data,
@@ -406,10 +473,48 @@ export async function review(id, user, body) {
   });
 }
 
-export async function retry(id, user) {
+export async function retry(id, user, { cloudAiConsent = false } = {}) {
   await transaction(async (c) => {
     const i = await owned(c, id, user, true);
     if (i.processing_state !== 'failed') fail('Chỉ xử lý lại tài liệu bị lỗi.');
+    const document = (
+      await c.query('SELECT sha256, mime_type FROM documents WHERE id=$1', [i.document_id])
+    ).rows[0];
+    if (cloudAiConsent === true && document.mime_type !== 'application/xml') {
+      await model.audit(c, user, id, 'cloud_ai_authorized', {
+        provider: 'gemini',
+        scope: 'primary_document',
+        documentSha256: document.sha256,
+        policyVersion: 1,
+      });
+    } else if (
+      config.gemini.enabled &&
+      config.gemini.apiKey &&
+      document.mime_type !== 'application/xml'
+    ) {
+      const authorization = await c.query(
+        "SELECT 1 FROM audit_logs WHERE invoice_id=$1 AND user_id=$2 AND action='cloud_ai_authorized' AND details->>'documentSha256'=$3 AND details->>'provider'='gemini' AND details->>'scope'='primary_document' LIMIT 1",
+        [id, user, document.sha256],
+      );
+      const failure = (
+        await c.query(
+          "SELECT details FROM audit_logs WHERE invoice_id=$1 AND action='extraction_failed' ORDER BY created_at DESC LIMIT 1",
+          [id],
+        )
+      ).rows[0];
+      if (
+        !authorization.rowCount &&
+        (document.mime_type.startsWith('image/') ||
+          failure?.details?.code === 'AI_CONSENT_REQUIRED')
+      ) {
+        fail(
+          'Cần cho phép gửi tài liệu này tới Gemini trước khi xử lý lại.',
+          'AI_CONSENT_REQUIRED',
+          409,
+        );
+      }
+    }
+
     await c.query(
       "UPDATE invoices SET processing_state='queued',processing_error=NULL WHERE id=$1",
       [id],

@@ -13,9 +13,10 @@ export const invoiceService = {
     body.append('file', file);
     return request('/xml/preview', { method: 'POST', body });
   },
-  upload: (file, bill = null, xmlFile = null) => {
+  upload: (file, bill = null, xmlFile = null, cloudAiConsent = false) => {
     const body = new FormData();
     body.append('file', file);
+    if (cloudAiConsent) body.append('cloudAiConsent', 'true');
     if (xmlFile) body.append('xmlFile', xmlFile);
     if (bill) body.append('bill', JSON.stringify(bill));
     return request('/invoices', { method: 'POST', body });
@@ -36,13 +37,13 @@ export const invoiceService = {
   removeBill: (id) => request(`/invoices/${id}/bill`, { method: 'DELETE' }),
   rerunBillReconciliation: (id, versions = {}) =>
     request(`/invoices/${id}/bill-reconciliation/rerun`, { method: 'POST', body: versions }),
-  createConnectorSession: (id) =>
-    request(`/invoices/${id}/connector-sessions`, { method: 'POST' }),
+  createConnectorSession: (id) => request(`/invoices/${id}/connector-sessions`, { method: 'POST' }),
   save: (id, data, version) =>
     request('/invoices/' + id, { method: 'PUT', body: { data, version } }),
   review: (id, action, reason, version) =>
     request(`/invoices/${id}/review`, { method: 'POST', body: { action, reason, version } }),
-  retry: (id) => request(`/invoices/${id}/retry`, { method: 'POST' }),
+  retry: (id, cloudAiConsent = false) =>
+    request(`/invoices/${id}/retry`, { method: 'POST', body: { cloudAiConsent } }),
 
   captcha: (id, version, previousSessionId) =>
     request(`/invoices/${id}/company/captcha`, {
@@ -51,7 +52,7 @@ export const invoiceService = {
     }),
 
   company: (id, body) => request(`/invoices/${id}/company/verify`, { method: 'POST', body }),
-  
+
   manual: (id, { evidence, ...values }) => {
     const body = new FormData();
     for (const [k, v] of Object.entries(values)) body.append(k, v ?? '');

@@ -14,17 +14,16 @@ Yêu cầu Node.js 22.16+ hoặc 24, npm và PostgreSQL. Đứng tại thư mụ
 npm install
 npm run db:check
 npm run db:migrate
-npm run ocr:prepare
 npm run dev
 ```
 
 Mở **http://127.0.0.1:5173**. Backend mặc định **http://127.0.0.1:3001**.
 
 - File `.env` nằm ở gốc dự án, cùng cấp `package.json`; không đặt trong client.
-- Bản trên máy đã có `.env`, schema và dữ liệu ngôn ngữ OCR được chuẩn bị; không cần tạo lại nếu đã sẵn sàng. Có thể bắt đầu bằng `npm run dev`.
+- Bản trên máy đã có `.env`, schema được chuẩn bị; không cần tạo lại nếu đã sẵn sàng. Có thể bắt đầu bằng `npm run dev`.
 - Lần đầu mở ứng dụng: thiết lập tài khoản đầu tiên. Khi đã có tài khoản, màn hình đăng nhập có nút **Đăng ký tài khoản**. Điền tên, email, mật khẩu và xác nhận mật khẩu; có nút hiện/ẩn ở ô mật khẩu. Không có tài khoản/mật khẩu mặc định.
 - Nếu terminal cũ đang chạy bản trước, dừng bằng Ctrl+C rồi chạy lại.
-- `npm run ocr:prepare` tải bộ tiếng Việt/Anh một lần. Nội dung hóa đơn khi OCR được xử lý trên máy, không gửi đến Google Vision hay dịch vụ AI bên ngoài.
+- PDF có văn bản được đọc bằng PDF.js. Ảnh/PDF scan hoặc trường quan trọng chưa đọc rõ cần Gemini và sẽ hỏi xác nhận trước khi gửi; không tự chuyển sang OCR.
 
 Nếu cài mới, sao chép `.env.example` thành `.env`, điền cấu hình của bạn:
 
@@ -103,3 +102,7 @@ Các lệnh `dev`, `start`, `diagnose` nạp CA theo đường dẫn tuyệt đ�
 ## Tài liệu thư viện
 
 [React](https://react.dev/) · [Tailwind/Vite](https://tailwindcss.com/docs/installation/using-vite) · [PDF.js](https://mozilla.github.io/pdf.js/examples/) · [Tesseract.js](https://github.com/naptha/tesseract.js) · [node-postgres](https://node-postgres.com/).
+
+## Trích xuất ảnh hóa đơn bằng Gemini (tùy chọn)
+
+Giữ nguyên PDF.js cho PDF có văn bản; Gemini đọc trực tiếp PNG/JPG/PDF scan và bổ sung trường quan trọng còn thiếu khi được cho phép. Cấu hình `GEMINI_ENABLED`, `GEMINI_API_KEY`, `GEMINI_MODEL` ở backend. Khi cần Gemini, xác nhận hộp thoại để tự động tiếp tục trích xuất; nút **Xử lý lại tài liệu** dùng cùng luồng xác nhận. XML tham chiếu và bill không được gửi. Xem [cấu hình, bảo mật và kiểm thử Gemini](docs/GEMINI-EXTRACTION.md).

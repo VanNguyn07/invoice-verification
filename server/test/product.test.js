@@ -1,3 +1,4 @@
+import { createAiInvoiceFixtures } from './fixtures/ai-invoices.js';
 import { signXml } from './fixtures/signed-xml.js';
 import { getActiveXmlPortalCheck } from '../../client/src/utils/portal.js';
 import test, { before, after } from 'node:test';
@@ -776,6 +777,159 @@ test(
       body: { token: staleSession.token, payload: validPayload },
     });
     assert.equal(staleSubmit.r.status, 409);
+
+    // Synthetic-only cloud integration: bind authorization to the original primary bytes.
+    const previousGemini = config.gemini;
+    const nativeFetch = globalThis.fetch;
+    const aiFixture = createAiInvoiceFixtures()[0];
+    const cloudCalls = [];
+    let failCloud = false;
+    config.gemini = {
+      ...previousGemini,
+      enabled: true,
+      apiKey: 'INTEGRATION_TEST_SECRET',
+      model: 'gemini-3.8-flash',
+    };
+    globalThis.fetch = async (url, options) => {
+      if (String(url).startsWith('https://generativelanguage.googleapis.com/')) {
+        cloudCalls.push({ url, options });
+        if (failCloud) throw new Error('SENSITIVE_PROVIDER_BODY');
+        if (!String(url).endsWith(':generateContent'))
+          return new Response(
+            JSON.stringify({
+              supportedGenerationMethods: ['generateContent'],
+              outputTokenLimit: 32768,
+            }),
+          );
+        const request = JSON.parse(options.body);
+        assert.deepEqual(
+          Buffer.from(request.contents[0].parts[0].inlineData.data, 'base64'),
+          aiFixture.bytes,
+        );
+        assert.equal(request.contents[0].parts[0].inlineData.mimeType, 'image/png');
+        assert.equal(request.contents[0].parts.length, 2);
+        assert.ok(!options.body.includes('REFERENCE BILL ONLY'));
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                finishReason: 'STOP',
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        invoice: aiFixture.expected,
+                        uncertainFields: ['items.0.quantity'],
+                      }),
+                    },
+                  ],
+                },
+              },
+            ],
+            usageMetadata: {
+              promptTokenCount: 300,
+              candidatesTokenCount: 250,
+              totalTokenCount: 550,
+            },
+          }),
+        );
+      }
+      return nativeFetch(url, options);
+    };
+    try {
+      const form = new FormData();
+      form.append('file', new Blob([aiFixture.bytes], { type: 'image/png' }), 'synthetic-ai.png');
+      form.append('cloudAiConsent', 'true');
+      form.append(
+        'xmlFile',
+        new Blob([xml], { type: 'application/xml' }),
+        'unrelated-reference.xml',
+      );
+      form.append(
+        'bill',
+        JSON.stringify({
+          sellerName: 'REFERENCE BILL ONLY',
+          sellerTaxCode: '0109998888',
+          items: [{ description: 'Reference only', quantity: '1', unitPrice: '9999999' }],
+        }),
+      );
+      const created = await api('/invoices', { method: 'POST', body: form });
+      assert.equal(created.r.status, 202);
+      const detail = await ready(created.data.id);
+      assert.equal(detail.processing_state, 'ready', detail.processing_error);
+      assert.equal(detail.data.number, aiFixture.expected.number);
+      assert.equal(detail.data.sellerTaxCode, aiFixture.expected.sellerTaxCode);
+      assert.equal(detail.data.total, aiFixture.expected.total);
+      assert.equal(detail.data.items.length, 3);
+      assert.equal(detail.extraction.method, 'gemini');
+      assert.equal(detail.extraction.metadata.originalInvoice.discountAmount, null);
+      assert.equal(detail.extraction.metadata.usage.totalTokenCount, 550);
+      assert.ok(
+        detail.findings.some((f) => f.field === 'items.0.quantity' && f.code === 'AI_UNCERTAIN'),
+      );
+      assert.ok(detail.findings.some((f) => f.code === 'AI_MANUAL_REVIEW'));
+      assert.equal(detail.xmlReconciliation.status, 'MISMATCHED');
+      const consent = await pool.query(
+        "SELECT details FROM audit_logs WHERE invoice_id=$1 AND action='cloud_ai_authorized'",
+        [detail.id],
+      );
+      assert.equal(consent.rowCount, 1);
+      assert.equal(consent.rows[0].details.scope, 'primary_document');
+      assert.ok(consent.rows[0].details.documentSha256);
+      const settings = (await api('/settings')).data;
+      assert.equal(settings.cloudAi.enabled, true);
+      assert.ok(!JSON.stringify(settings).includes('INTEGRATION_TEST_SECRET'));
+      const callCount = cloudCalls.length;
+      const noConsent = new FormData();
+      noConsent.append(
+        'file',
+        new Blob([aiFixture.bytes], { type: 'image/png' }),
+        'unconsented.png',
+      );
+      const blocked = await api('/invoices', { method: 'POST', body: noConsent });
+      const failed = await ready(blocked.data.id);
+      assert.equal(failed.processing_state, 'failed');
+      assert.match(failed.processing_error, /cho phép/i);
+      assert.equal(cloudCalls.length, callCount);
+      assert.equal(failed.extractionError.code, 'AI_CONSENT_REQUIRED');
+      const retryWithoutConsent = await api(`/invoices/${failed.id}/retry`, { method: 'POST' });
+      assert.equal(retryWithoutConsent.r.status, 409);
+      assert.equal(retryWithoutConsent.data.error.code, 'AI_CONSENT_REQUIRED');
+      const invalidConsent = await api(`/invoices/${failed.id}/retry`, {
+        method: 'POST',
+        body: { cloudAiConsent: 'true' },
+      });
+      assert.equal(invalidConsent.r.status, 409);
+      assert.equal(cloudCalls.length, callCount);
+      const approvedRetry = await api(`/invoices/${failed.id}/retry`, {
+        method: 'POST',
+        body: { cloudAiConsent: true },
+      });
+      assert.equal(approvedRetry.r.status, 200);
+      const resumed = await ready(failed.id);
+      assert.equal(resumed.processing_state, 'ready', resumed.processing_error);
+      assert.equal(resumed.extraction.method, 'gemini');
+      assert.equal(resumed.data.total, '660000');
+      assert.equal(resumed.extractionError, null);
+      assert.equal(cloudCalls.length, callCount + 2);
+      failCloud = true;
+      const badCloud = new FormData();
+      badCloud.append(
+        'file',
+        new Blob([aiFixture.bytes], { type: 'image/png' }),
+        'failed-cloud.png',
+      );
+      badCloud.append('cloudAiConsent', 'true');
+      const failedCloud = await ready(
+        (await api('/invoices', { method: 'POST', body: badCloud })).data.id,
+      );
+      assert.equal(failedCloud.processing_state, 'failed');
+      assert.ok(!failedCloud.processing_error.includes('SENSITIVE_PROVIDER_BODY'));
+      assert.ok(!failedCloud.data.total);
+    } finally {
+      config.gemini = previousGemini;
+      globalThis.fetch = nativeFetch;
+    }
 
     assert.equal((await api('/auth/logout', { method: 'POST' })).r.status, 200);
     assert.equal((await api('/auth/me')).r.status, 401);
