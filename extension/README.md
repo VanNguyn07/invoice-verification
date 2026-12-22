@@ -107,3 +107,10 @@ Extension phân tách rõ hai nguồn dữ liệu dựa trên chính mã hiển 
 - **Phụ thuộc cấu trúc DOM**: Parser dựa vào các tiêu đề và nhãn tiếng Việt hiện tại của cổng thuế. Nếu cổng thuế thay đổi giao diện React/HTML, parser cần cập nhật tương ứng.
 - **Tin cậy ở phía client**: Backend SmartBill ghi nhận kết quả Connector với `method: 'extension_dom'`, `provenance: 'browser_assisted_dom'`, `authenticatedApi: false` và kiểm tra khớp định danh hóa đơn + token một lần TTL 15 phút + chống replay.
 - **Chạy kiểm thử extension**: `node --test extension/test/parser.test.mjs`.
+
+
+## Cập nhật thông báo thất bại
+
+Connector đọc thụ động các thông báo đang hiển thị (alert/toast/modal), gồm “Không tồn tại hóa đơn”, CAPTCHA không hợp lệ, lỗi kết nối và chưa có kết quả. Thông báo không có bảng định danh phải gửi kèm session ID và hash XML từ phiên đang gắn với tab; backend vẫn kiểm tra phiên bản XML, hạn phiên và chống replay. Kết quả lỗi hoàn tất phiên một lần; người dùng tạo phiên mới để thử lại và tự nhập CAPTCHA trên Cổng thuế. Lỗi truyền về SmartBill được giữ riêng dưới mã NETWORK_ERROR trong trạng thái đồng bộ và giữ token để thử gửi lại.
+
+Xác minh mật mã XML được thực hiện độc lập ở máy chủ SmartBill; chữ ký hiển thị trên Cổng thuế chỉ là bằng chứng DOM. Xem [phạm vi và kiểm thử](../docs/VERIFICATION-IMPROVEMENTS.md).

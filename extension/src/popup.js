@@ -88,7 +88,7 @@
         : '',
     );
     setText('portal-timestamp', page?.verificationTimestampText);
-    setText('portal-ttcm', portalReturned?.issuanceAndCodeStatus);
+    setText('portal-ttcm', currentResult.failure?.message || portalReturned?.issuanceAndCodeStatus);
     setText(
       'portal-dates',
       `Lập: ${portalReturned?.issueDateText || '—'} · Ký: ${portalReturned?.signDateText || '—'}`,
@@ -188,7 +188,10 @@
   function exportJson() {
     if (!currentResult) return;
     const sym = (currentResult.xmlSupplied?.invoiceSymbol || 'xml').replace(/[^a-zA-Z0-9_-]/g, '');
-    const num = (currentResult.xmlSupplied?.invoiceNumber || 'result').replace(/[^a-zA-Z0-9_-]/g, '');
+    const num = (currentResult.xmlSupplied?.invoiceNumber || 'result').replace(
+      /[^a-zA-Z0-9_-]/g,
+      '',
+    );
     const filename = `smartbill-xml-check-${sym}-${num}.json`;
     const blob = new Blob([JSON.stringify(currentResult, null, 2)], {
       type: 'application/json;charset=utf-8',

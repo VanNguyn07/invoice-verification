@@ -120,8 +120,7 @@ const POS_UNSIGNED_HTML = `
 </body>
 </html>`;
 
-const POS_SECOND_HTML = POS_UNSIGNED_HTML
-  .replace('068096003702', '0109998887')
+const POS_SECOND_HTML = POS_UNSIGNED_HTML.replace('068096003702', '0109998887')
   .replace('068096003702', '0109998887')
   .replace('216.144', '70.000')
   .replace('00004570', '00069670')
@@ -197,7 +196,13 @@ function createExtensionHarness({ fetchImpl } = {}) {
   const mockFetch = async (url, init) => {
     fetchCalls.push({ url, init });
     if (fetchImpl) return fetchImpl(url, init);
-    return { ok: true, status: 200, async json() { return { ok: true }; } };
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return { ok: true };
+      },
+    };
   };
 
   const bgCtx = {
@@ -211,6 +216,7 @@ function createExtensionHarness({ fetchImpl } = {}) {
     Date,
     JSON,
     fetch: mockFetch,
+    URL,
   };
   bgCtx.globalThis = bgCtx;
   vm.runInNewContext(backgroundSource, bgCtx);
@@ -237,6 +243,9 @@ function createExtensionHarness({ fetchImpl } = {}) {
       const idx = openTabs.findIndex((t) => t.id === tabId);
       if (idx >= 0) openTabs.splice(idx, 1);
       for (const fn of tabRemovedListeners) fn(tabId);
+    },
+    emitTabUrl(tabId, url) {
+      for (const listener of tabUpdatedListeners) listener(tabId, { url });
     },
     emitTabLoading(tabId) {
       for (const fn of tabUpdatedListeners) fn(tabId, { status: 'loading' });
@@ -342,9 +351,7 @@ function createExtensionHarness({ fetchImpl } = {}) {
 }
 
 test('manifest.json hợp lệ với Firefox MV3 và quyền tối thiểu', () => {
-  const manifest = JSON.parse(
-    readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'),
-  );
+  const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.name, 'SmartBill Connector');
   assert.deepEqual(manifest.permissions, ['storage']);
@@ -361,7 +368,10 @@ test('DOM thật (Playwright): trích xuất hóa đơn GTGT có chữ ký và t
     await page.addScriptTag({ content: parserSource });
     assert.equal(
       await page.evaluate(() =>
-        globalThis.SmartBillParser.extractFromDocument(document, 'https://hoadondientu.gdt.gov.vn/'),
+        globalThis.SmartBillParser.extractFromDocument(
+          document,
+          'https://hoadondientu.gdt.gov.vn/',
+        ),
       ),
       null,
     );
@@ -394,7 +404,9 @@ test('Cô lập kết quả giữa 2 tab và 2 cửa sổ, xuất JSON đúng ta
 
     // Window 1, Tab 101 (active): Hóa đơn GTGT chuẩn 1C26THH · 28
     const pageWin1Tab101 = await context.newPage();
-    await pageWin1Tab101.setContent('<!doctype html><html><body><div id="root"></div></body></html>');
+    await pageWin1Tab101.setContent(
+      '<!doctype html><html><body><div id="root"></div></body></html>',
+    );
     await harness.attachContentPage(pageWin1Tab101, { tabId: 101, windowId: 1, active: true });
     await pageWin1Tab101.evaluate(
       (html) => {
@@ -405,7 +417,9 @@ test('Cô lập kết quả giữa 2 tab và 2 cửa sổ, xuất JSON đúng ta
 
     // Window 1, Tab 102 (background tab): Hóa đơn máy tính tiền C26MYY · 00004570
     const pageWin1Tab102 = await context.newPage();
-    await pageWin1Tab102.setContent('<!doctype html><html><body><div id="root"></div></body></html>');
+    await pageWin1Tab102.setContent(
+      '<!doctype html><html><body><div id="root"></div></body></html>',
+    );
     await harness.attachContentPage(pageWin1Tab102, { tabId: 102, windowId: 1, active: false });
     await pageWin1Tab102.evaluate(
       (html) => {
@@ -416,7 +430,9 @@ test('Cô lập kết quả giữa 2 tab và 2 cửa sổ, xuất JSON đúng ta
 
     // Window 2, Tab 201 (active in Window 2): Hóa đơn máy tính tiền khác C26MZZ · 00069670
     const pageWin2Tab201 = await context.newPage();
-    await pageWin2Tab201.setContent('<!doctype html><html><body><div id="root"></div></body></html>');
+    await pageWin2Tab201.setContent(
+      '<!doctype html><html><body><div id="root"></div></body></html>',
+    );
     await harness.attachContentPage(pageWin2Tab201, { tabId: 201, windowId: 2, active: true });
     await pageWin2Tab201.evaluate(
       (html) => {
@@ -484,8 +500,14 @@ test('Cô lập kết quả giữa 2 tab và 2 cửa sổ, xuất JSON đúng ta
     harness.openTabs.find((t) => t.id === 102).active = false;
     await harness.attachContentPage(emptyTabPage, { tabId: 103, windowId: 1, active: true });
     const popupEmpty = await harness.openPopupForWindow(context, 1);
-    assert.equal(await popupEmpty.locator('#result-view').evaluate((el) => el.classList.contains('hidden')), true);
-    assert.equal(await popupEmpty.locator('#empty-state').evaluate((el) => el.classList.contains('hidden')), false);
+    assert.equal(
+      await popupEmpty.locator('#result-view').evaluate((el) => el.classList.contains('hidden')),
+      true,
+    );
+    assert.equal(
+      await popupEmpty.locator('#empty-state').evaluate((el) => el.classList.contains('hidden')),
+      false,
+    );
 
     // 6. Hồi quy: nạp XML mới trong Tab 102 làm biến mất kết quả cũ -> chỉ xóa Tab 102, giữ nguyên Tab 101 & 201
     await pageWin1Tab102.evaluate(() => {
@@ -627,4 +649,92 @@ test('background prevents overlapping in-flight POSTs and unwraps Express error 
     slowHarness.store['tabTransfer:500'].message,
     'Kết quả kiểm tra Cổng thuế này đã được ghi nhận trước đó.',
   );
+});
+
+test('portal notifications distinguish invoice not found, CAPTCHA, network and unavailable results', async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    for (const [message, code] of [
+      ['Không tồn tại hóa đơn', 'NOT_FOUND'],
+      ['Mã CAPTCHA không hợp lệ', 'CAPTCHA_REJECTED'],
+      ['Lỗi kết nối mạng', 'NETWORK_ERROR'],
+      ['Không có kết quả', 'UNAVAILABLE'],
+    ]) {
+      await page.setContent(`<div role="alert">${message}</div>`);
+      await page.addScriptTag({ content: parserSource });
+      const result = await page.evaluate(() =>
+        SmartBillParser.extractFromDocument(document, 'https://hoadondientu.gdt.gov.vn/'),
+      );
+      assert.equal(result.failure.code, code);
+      assert.equal(result.portalReturned, undefined);
+    }
+    // Ant Design toast markup has no role=alert on the notice itself.
+    await page.setContent(
+      '<div class="ant-notification-notice"><div class="ant-notification-notice-message">Không tồn tại hóa đơn</div></div>',
+    );
+    await page.addScriptTag({ content: parserSource });
+    const toast = await page.evaluate(() =>
+      SmartBillParser.extractFromDocument(document, 'https://hoadondientu.gdt.gov.vn/'),
+    );
+    assert.equal(toast.failure.code, 'NOT_FOUND');
+    assert.equal(toast.failure.message, 'Không tồn tại hóa đơn');
+    assert.equal(toast.portalReturned, undefined);
+    await page.setContent('<div role="alert" hidden>Không tồn tại hóa đơn</div>');
+    await page.addScriptTag({ content: parserSource });
+    assert.equal(await page.evaluate(() => SmartBillParser.extractFromDocument(document)), null);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('Connector network transfer failure preserves only its own bound session for retry', async () => {
+  const harness = createExtensionHarness({
+    fetchImpl: async () => {
+      throw new Error('network down');
+    },
+  });
+  await harness.dispatchToBackground(
+    {
+      type: 'START_CONNECTOR_SESSION',
+      session: {
+        sessionId: 'failure-session',
+        invoiceId: 'invoice',
+        token: 'test-token',
+        portalUrl: 'https://hoadondientu.gdt.gov.vn/',
+        appOrigin: 'http://localhost:5173',
+        xmlSha256: 'synthetic-hash',
+        expiresAt: new Date(Date.now() + 60000).toISOString(),
+      },
+    },
+    10,
+  );
+  await harness.dispatchToBackground(
+    { type: 'TAB_RESULT_UPDATED', result: { failure: { code: 'NOT_FOUND' } } },
+    500,
+  );
+  assert.equal(harness.store['tabTransfer:500'].code, 'NETWORK_ERROR');
+  assert.equal(harness.store['tabSession:500'].sessionId, 'failure-session');
+  assert.equal(harness.store['tabSession:501'], undefined);
+});
+
+test('navigation to a portal lookalike origin expires only that tab session', async () => {
+  const harness = createExtensionHarness();
+  const result = await harness.dispatchToBackground(
+    {
+      type: 'START_CONNECTOR_SESSION',
+      session: {
+        sessionId: 'navigation-session',
+        token: 'test-token',
+        portalUrl: 'https://hoadondientu.gdt.gov.vn/',
+      },
+    },
+    10,
+  );
+  harness.emitTabUrl(result.tabId, 'https://hoadondientu.gdt.gov.vn/tra-cuu');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.ok(harness.store[`tabSession:${result.tabId}`]);
+  harness.emitTabUrl(result.tabId, 'https://hoadondientu.gdt.gov.vn.example.invalid/');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(harness.store[`tabSession:${result.tabId}`], undefined);
 });

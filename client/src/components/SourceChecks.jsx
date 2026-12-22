@@ -1,3 +1,4 @@
+import XmlSignatureVerification from './XmlSignatureVerification';
 import { useState } from 'react';
 import {
   ExternalLink,
@@ -80,12 +81,13 @@ function SignatureDetailBlock({ title, sig }) {
       </dl>
       {sig.statusMessage && (
         <p
-          className={`mt-2.5 text-xs font-medium ${sig.statusValid === false
-            ? 'text-red-700'
-            : sig.statusValid === true
-              ? 'text-emerald-800'
-              : 'text-slate-700'
-            }`}
+          className={`mt-2.5 text-xs font-medium ${
+            sig.statusValid === false
+              ? 'text-red-700'
+              : sig.statusValid === true
+                ? 'text-emerald-800'
+                : 'text-slate-700'
+          }`}
         >
           {sig.statusMessage}
         </p>
@@ -143,7 +145,8 @@ export default function SourceChecks({ state }) {
   const sigSummary = summarizeSignature(portalReturned?.digitalSignatures);
   const sellerActivity =
     portalReturned?.sellerTaxpayer?.activityStatus ||
-    (!supersededXmlPortal && (latestCompany?.result?.status || latestCompany?.result?.company?.taxStatus)) ||
+    (!supersededXmlPortal &&
+      (latestCompany?.result?.status || latestCompany?.result?.company?.taxStatus)) ||
     (latestCompany?.method !== 'extension_dom' &&
       (latestCompany?.result?.company?.taxStatus || latestCompany?.result?.status)) ||
     'Chưa có thông tin';
@@ -170,6 +173,26 @@ export default function SourceChecks({ state }) {
 
   return (
     <div className="space-y-5">
+      <XmlSignatureVerification
+        result={
+          invoice.xmlReference
+            ? invoice.xmlReference.extras?.signatureVerification
+            : invoice.extraction?.metadata?.signatureVerification
+        }
+      />
+      {portalResult?.failure && (
+        <Alert>
+          {
+            {
+              NOT_FOUND: 'Không tồn tại hóa đơn trên Cổng thuế.',
+              CAPTCHA_REJECTED:
+                'Mã CAPTCHA không hợp lệ. Hãy tạo phiên mới và nhập lại trên Cổng thuế.',
+              NETWORK_ERROR: 'Lỗi kết nối Cổng thuế.',
+              UNAVAILABLE: 'Cổng thuế chưa có kết quả.',
+            }[portalResult.failure.code]
+          }
+        </Alert>
+      )}
       {dirty && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
           Lưu dữ liệu PDF trước khi kiểm tra để kết quả gắn đúng hóa đơn hiện tại.
@@ -203,12 +226,13 @@ export default function SourceChecks({ state }) {
 
       {connectorState && connectorState.status !== 'idle' && (
         <div
-          className={`flex items-start gap-2.5 rounded-xl border px-4 py-3 text-xs leading-5 ${connectorState.status === 'synced'
-            ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
-            : connectorState.status === 'error'
-              ? 'border-red-200 bg-red-50 text-red-900'
-              : 'border-slate-200 bg-slate-50 text-slate-700'
-            }`}
+          className={`flex items-start gap-2.5 rounded-xl border px-4 py-3 text-xs leading-5 ${
+            connectorState.status === 'synced'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+              : connectorState.status === 'error'
+                ? 'border-red-200 bg-red-50 text-red-900'
+                : 'border-slate-200 bg-slate-50 text-slate-700'
+          }`}
         >
           {connectorState.status === 'synced' ? (
             <CheckCircle2 size={15} className="mt-0.5 shrink-0 text-emerald-700" />
@@ -279,10 +303,11 @@ export default function SourceChecks({ state }) {
 
           {portalXmlRec && (
             <div
-              className={`mt-3 rounded-lg px-3.5 py-2.5 text-xs ${portalXmlRec.status === 'MISMATCHED'
-                ? 'bg-red-50 text-red-900'
-                : 'bg-slate-50 text-slate-600'
-                }`}
+              className={`mt-3 rounded-lg px-3.5 py-2.5 text-xs ${
+                portalXmlRec.status === 'MISMATCHED'
+                  ? 'bg-red-50 text-red-900'
+                  : 'bg-slate-50 text-slate-600'
+              }`}
             >
               {portalXmlRec.status === 'MISMATCHED' ? (
                 <span>
@@ -497,7 +522,10 @@ export default function SourceChecks({ state }) {
                   {invoice.checks.map((c) => {
                     const entry = formatVerificationHistoryEntry(c, invoice);
                     return (
-                      <div key={entry.id} className="rounded-xl border border-slate-200 p-3.5 text-xs">
+                      <div
+                        key={entry.id}
+                        className="rounded-xl border border-slate-200 p-3.5 text-xs"
+                      >
                         <div className="flex flex-wrap items-center gap-2">
                           <Badge state={entry.outcome}>{entry.outcomeLabel}</Badge>
                           <span className="text-[11px] font-medium text-slate-700">
@@ -536,11 +564,7 @@ export default function SourceChecks({ state }) {
 
       {/* Modal "Xem chi tiết" kết quả Cổng thuế */}
       {detailOpen && portalResult && (
-        <Modal
-          wide
-          title="Chi tiết kết quả Cổng thuế"
-          onClose={() => setDetailOpen(false)}
-        >
+        <Modal wide title="Chi tiết kết quả Cổng thuế" onClose={() => setDetailOpen(false)}>
           <div className="space-y-5">
             <section className="space-y-3">
               <div className="flex items-center justify-between gap-2">
@@ -568,7 +592,8 @@ export default function SourceChecks({ state }) {
                 <div>
                   <span className="text-[11px] text-slate-400">Ngày lập / Ngày ký</span>
                   <p className="mt-0.5 text-slate-800">
-                    {portalReturned?.issueDateText || '—'} · Ký: {portalReturned?.signDateText || '—'}
+                    {portalReturned?.issueDateText || '—'} · Ký:{' '}
+                    {portalReturned?.signDateText || '—'}
                   </p>
                 </div>
                 <div>
@@ -628,10 +653,11 @@ export default function SourceChecks({ state }) {
                   />
                   {portalReturned.digitalSignatures.crlStatusText && (
                     <p
-                      className={`px-1 text-xs font-medium ${portalReturned.digitalSignatures.crlValid === false
-                        ? 'text-red-700'
-                        : 'text-emerald-800'
-                        }`}
+                      className={`px-1 text-xs font-medium ${
+                        portalReturned.digitalSignatures.crlValid === false
+                          ? 'text-red-700'
+                          : 'text-emerald-800'
+                      }`}
                     >
                       Chứng thư số: {portalReturned.digitalSignatures.crlStatusText}
                     </p>
@@ -685,7 +711,8 @@ export default function SourceChecks({ state }) {
                     </>
                   ) : (
                     <p className="mt-2 text-slate-500">
-                      {portalReturned?.buyerTaxpayer?.statusMessage || 'Không có thông tin người mua'}
+                      {portalReturned?.buyerTaxpayer?.statusMessage ||
+                        'Không có thông tin người mua'}
                     </p>
                   )}
                 </div>
@@ -711,7 +738,8 @@ export default function SourceChecks({ state }) {
                       {portalXmlRec.fields
                         .filter((f) => f.status !== 'not_applicable')
                         .map((f) => {
-                          const displayVal = f.capturedValue || f.portalValue || f.displayedValue || '';
+                          const displayVal =
+                            f.capturedValue || f.portalValue || f.displayedValue || '';
                           return (
                             <tr key={f.key} className="border-t border-slate-100 first:border-0">
                               <td className="px-3 py-2.5 font-medium text-slate-800">{f.label}</td>
@@ -720,7 +748,9 @@ export default function SourceChecks({ state }) {
                               </td>
                               <td className="max-w-44 break-words px-3 py-2.5 font-mono text-[11px] text-slate-700">
                                 {displayVal || (
-                                  <span className="font-sans text-slate-400">Chưa có thông tin</span>
+                                  <span className="font-sans text-slate-400">
+                                    Chưa có thông tin
+                                  </span>
                                 )}
                               </td>
                               <td className="px-3 py-2.5">

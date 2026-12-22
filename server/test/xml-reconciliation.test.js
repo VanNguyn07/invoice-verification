@@ -190,10 +190,7 @@ test('reviewPolicy enforces XML reconciliation gates and keeps extension_dom dis
     () => reviewPolicy(inv, [], [], 'submit', '', { status: 'MISMATCHED' }),
     (e) => e.code === 'XML_RECONCILIATION_MISMATCH',
   );
-  assert.equal(
-    reviewPolicy(inv, [], [], 'submit', '', { status: 'INSUFFICIENT_DATA' }),
-    'pending',
-  );
+  assert.equal(reviewPolicy(inv, [], [], 'submit', '', { status: 'INSUFFICIENT_DATA' }), 'pending');
 
   const pendingInv = { processing_state: 'ready', review_state: 'pending', data_version: 1 };
   assert.throws(
@@ -278,7 +275,10 @@ test('reconcilePdfWithXml never backfills missing PDF fields from XML and matche
 
 test('reconcilePdfWithXml flags missing applicable item columns and ignores benign KKKNT zero taxAmount', () => {
   const kkkntXml = vatXml
-    .replace('<TSuat>5%</TSuat><TThue>490000</TThue>', '<TSuat>KKKNT</TSuat><TThue>0.000000</TThue>')
+    .replace(
+      '<TSuat>5%</TSuat><TThue>490000</TThue>',
+      '<TSuat>KKKNT</TSuat><TThue>0.000000</TThue>',
+    )
     .replace('<TgTThue>490000</TgTThue>', '<TgTThue>0</TgTThue>')
     .replace('<TgTTTBSo>10290000</TgTTTBSo>', '<TgTTTBSo>9800000</TgTTTBSo>');
   const xml = extractXML(kkkntXml);
@@ -395,10 +395,14 @@ test('reconcileXmlWithPortal handles truncated addresses, company abbreviations,
       totalAmountText: null,
       issueDateText: '06/08/2026',
       sellerTaxpayer: { taxCode: '6001621201', name: 'Công ty Cà Phê Mẫu', address: 'Buôn Kao' },
-      buyerTaxpayer: { taxCode: '6001396732', name: 'Công ty Mua Mẫu', address: 'Số 24 Hùng Vương' },
+      buyerTaxpayer: {
+        taxCode: '6001396732',
+        name: 'Công ty Mua Mẫu',
+        address: 'Số 24 Hùng Vương',
+      },
     },
   });
-  assert.equal(verifiedRes.status, 'VERIFIED');
+  assert.equal(verifiedRes.status, 'INSUFFICIENT_DATA');
   assert.equal(verifiedRes.summary.schemaVersion, 2);
   assert.equal(verifiedRes.summary.matched, 8);
   assert.equal(verifiedRes.summary.insufficientData, 2);

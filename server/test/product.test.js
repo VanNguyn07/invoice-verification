@@ -1,3 +1,5 @@
+import { signXml } from './fixtures/signed-xml.js';
+import { getActiveXmlPortalCheck } from '../../client/src/utils/portal.js';
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -400,7 +402,11 @@ test(
     // Tiếp nhận chỉ với tài liệu chính (không cần XML và không cần bill) -> đối chiếu/xét duyệt không bị chặn, sau đó bổ sung XML & bill trong Workspace
     const pdfOnlyXml = xml.replace('<SHDon>00002924</SHDon>', '<SHDon>00003001</SHDon>');
     const onlyPrimaryForm = new FormData();
-    onlyPrimaryForm.append('file', new Blob([pdfOnlyXml], { type: 'application/xml' }), 'only-primary.xml');
+    onlyPrimaryForm.append(
+      'file',
+      new Blob([pdfOnlyXml], { type: 'application/xml' }),
+      'only-primary.xml',
+    );
     const onlyPrimaryCreated = await api('/invoices', { method: 'POST', body: onlyPrimaryForm });
     assert.equal(onlyPrimaryCreated.r.status, 202);
     let onlyPrimary = await ready(onlyPrimaryCreated.data.id);
@@ -432,7 +438,11 @@ test(
 
     // Bổ sung XML tham chiếu và bill mua hàng trực tiếp sau khi đã tạo hồ sơ -> tự động đối chiếu
     const attachXmlLater = new FormData();
-    attachXmlLater.append('file', new Blob([pdfOnlyXml], { type: 'application/xml' }), 'later-ref.xml');
+    attachXmlLater.append(
+      'file',
+      new Blob([pdfOnlyXml], { type: 'application/xml' }),
+      'later-ref.xml',
+    );
     attachXmlLater.append('version', String(onlyPrimary.data_version));
     const attachedLaterRes = await api(`/invoices/${onlyPrimary.id}/xml`, {
       method: 'PUT',
@@ -464,11 +474,13 @@ test(
     const previewRes = await api('/xml/preview', { method: 'POST', body: previewForm });
     assert.equal(previewRes.r.status, 200);
     assert.equal(previewRes.data.data.total, '109000');
-    assert.equal(previewRes.data.duplicate.seller_tax_code || Boolean(previewRes.data.duplicate), true);
+    assert.equal(
+      previewRes.data.duplicate.seller_tax_code || Boolean(previewRes.data.duplicate),
+      true,
+    );
 
     const pairedUpload = new FormData();
-    const primaryXml = xml
-      .replace('<SHDon>00002924</SHDon>', '<SHDon>00002999</SHDon>');
+    const primaryXml = xml.replace('<SHDon>00002924</SHDon>', '<SHDon>00002999</SHDon>');
     pairedUpload.append('file', new Blob([primaryXml], { type: 'application/xml' }), 'primary.xml');
     pairedUpload.append(
       'xmlFile',
@@ -494,7 +506,11 @@ test(
 
     // Thay thế XML tham chiếu để khớp dữ liệu chính -> giữ nguyên dữ liệu chính, cập nhật xml_version và tự đối chiếu lại -> MATCHED
     const matchingRefForm = new FormData();
-    matchingRefForm.append('file', new Blob([primaryXml], { type: 'application/xml' }), 'ref-match.xml');
+    matchingRefForm.append(
+      'file',
+      new Blob([primaryXml], { type: 'application/xml' }),
+      'ref-match.xml',
+    );
     matchingRefForm.append('version', String(paired.data_version));
     const replacedXml = await api(`/invoices/${paired.id}/xml`, {
       method: 'PUT',
@@ -543,7 +559,10 @@ test(
 
     const wrongIdentityPayload = {
       capturedAt: new Date().toISOString(),
-      page: { url: 'https://hoadondientu.gdt.gov.vn/', verificationTimestampText: '29/11/2026 02:00:00' },
+      page: {
+        url: 'https://hoadondientu.gdt.gov.vn/',
+        verificationTimestampText: '29/11/2026 02:00:00',
+      },
       xmlSupplied: {
         sellerTaxCode: '6000518360',
         invoiceSymbol: 'C26THT',
@@ -601,7 +620,7 @@ test(
     const latestPortalCheck = afterPortalDetail.data.checks.find((c) => c.kind === 'xml_portal');
     assert.equal(latestPortalCheck.result.portalReturned.totalAmountText, null);
     assert.equal(latestPortalCheck.result.portalDisplayed.totalAmountText, '105.000');
-    assert.equal(latestPortalCheck.result.portalXmlReconciliation.status, 'VERIFIED');
+    assert.equal(latestPortalCheck.result.portalXmlReconciliation.status, 'INSUFFICIENT_DATA');
     assert.equal(latestPortalCheck.result.portalXmlReconciliation.summary.schemaVersion, 2);
     const totalField = latestPortalCheck.result.portalXmlReconciliation.fields.find(
       (f) => f.key === 'total',
@@ -693,6 +712,70 @@ test(
     });
     assert.equal(recheck2.r.status, 200);
     assert.notEqual(recheck2.data.portalCheckId, recheck1.data.portalCheckId);
+
+    // Passive portal failures have no invoice grid; require explicit session/hash binding.
+    for (const code of ['NOT_FOUND', 'CAPTCHA_REJECTED', 'NETWORK_ERROR', 'UNAVAILABLE']) {
+      const session = (await api(`/invoices/${paired.id}/connector-sessions`, { method: 'POST' }))
+        .data;
+      const payload = {
+        capturedAt: new Date().toISOString(),
+        page: { url: 'https://hoadondientu.gdt.gov.vn/' },
+        binding: { sessionId: session.sessionId, xmlSha256: session.xmlSha256 },
+        failure: { code, message: code === 'NOT_FOUND' ? 'Không tồn tại hóa đơn' : code },
+      };
+      const wrongBinding = await api('/connector/submissions', {
+        method: 'POST',
+        auth: false,
+        origin: 'moz-extension://test-extension-id',
+        body: {
+          token: session.token,
+          payload: { ...payload, binding: { ...payload.binding, xmlSha256: 'wrong-file' } },
+        },
+      });
+      assert.equal(wrongBinding.r.status, 422);
+      assert.equal(wrongBinding.data.error.code, 'CONNECTOR_BINDING_INVALID');
+      const response = await api('/connector/submissions', {
+        method: 'POST',
+        auth: false,
+        origin: 'moz-extension://test-extension-id',
+        body: { token: session.token, payload },
+      });
+      assert.equal(response.r.status, 200, JSON.stringify(response.data));
+      assert.equal(response.data.xmlPortalOutcome, code === 'NETWORK_ERROR' ? 'ERROR' : code);
+      const detail = (await api(`/invoices/${paired.id}`)).data;
+      const check = detail.checks.find((c) => c.id === response.data.portalCheckId);
+      assert.equal(check.result.failure.code, code);
+      assert.equal(check.result.portalReturned.verifiedByPortalResponse, false);
+      assert.equal(check.result.portalXmlReconciliation.status, 'INSUFFICIENT_DATA');
+    }
+    const staleSession = (
+      await api(`/invoices/${paired.id}/connector-sessions`, { method: 'POST' })
+    ).data;
+    const signed = signXml(primaryXml);
+    const replace = async (text) => {
+      const form = new FormData();
+      form.append('file', new Blob([text], { type: 'application/xml' }), 'signed-synthetic.xml');
+      return api(`/invoices/${paired.id}/xml`, { method: 'PUT', body: form });
+    };
+    const signedRef = await replace(signed);
+    assert.equal(signedRef.r.status, 200);
+    assert.equal(signedRef.data.xmlReference.extras.signatureVerification.status, 'valid');
+    const tampered = await replace(
+      signed.replace('<TgTTTBSo>105000</TgTTTBSo>', '<TgTTTBSo>105001</TgTTTBSo>'),
+    );
+    assert.equal(tampered.r.status, 200);
+    assert.equal(tampered.data.xmlReference.extras.signatureVerification.status, 'invalid');
+    assert.equal(tampered.data.xmlReconciliation.status, 'MISMATCHED');
+    assert.equal(tampered.data.xmlReference.digital_signature_verified, false);
+    const replacedDetail = (await api(`/invoices/${paired.id}`)).data;
+    assert.equal(getActiveXmlPortalCheck(replacedDetail), null);
+    const staleSubmit = await api('/connector/submissions', {
+      method: 'POST',
+      auth: false,
+      origin: 'moz-extension://test-extension-id',
+      body: { token: staleSession.token, payload: validPayload },
+    });
+    assert.equal(staleSubmit.r.status, 409);
 
     assert.equal((await api('/auth/logout', { method: 'POST' })).r.status, 200);
     assert.equal((await api('/auth/me')).r.status, 401);

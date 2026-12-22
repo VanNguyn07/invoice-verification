@@ -1,3 +1,4 @@
+import { verifyXmlSignatures } from './xml-signature.service.js';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import Decimal from 'decimal.js';
@@ -77,7 +78,12 @@ export function extractText(text, options = {}) {
     if (!data.buyerTaxCode && fallbackTaxes[1]) data.buyerTaxCode = fallbackTaxes[1];
   }
 
-  const paymentTotals = extractPaymentAndTotals(preTableLines, postTableLines, bodyLines, numberStyle);
+  const paymentTotals = extractPaymentAndTotals(
+    preTableLines,
+    postTableLines,
+    bodyLines,
+    numberStyle,
+  );
   data.paymentMethod = paymentTotals.paymentMethod;
   data.currency = paymentTotals.currency;
   data.taxRate = paymentTotals.taxRate;
@@ -116,6 +122,7 @@ export function extractXML(text) {
       'XML không hợp lệ hoặc có khai báo thực thể không được hỗ trợ.',
       'XML_INVALID',
     );
+  const signatureVerification = verifyXmlSignatures(text);
   const tree = new XMLParser({
     ignoreAttributes: true,
     removeNSPrefix: true,
@@ -196,7 +203,11 @@ export function extractXML(text) {
     positiveXmlNum(p.TTCK) ||
     (itemDiscountSum > 0 ? String(itemDiscountSum) : '');
   data.discountAmount = discountAmount;
-  const feeList = p.DSLPhi?.LPhi ? (Array.isArray(p.DSLPhi.LPhi) ? p.DSLPhi.LPhi : [p.DSLPhi.LPhi]) : [];
+  const feeList = p.DSLPhi?.LPhi
+    ? Array.isArray(p.DSLPhi.LPhi)
+      ? p.DSLPhi.LPhi
+      : [p.DSLPhi.LPhi]
+    : [];
   const itemFeeSum = feeList.reduce((acc, fee) => {
     const val = positiveXmlNum(fee?.TPhi);
     return val ? acc + Number(val) : acc;
@@ -234,16 +245,22 @@ export function extractXML(text) {
         discountAmount,
         feeAmount,
         hasSignatureNode,
+        signatureVerification,
       },
       digitalSignatureVerified: false,
-      notes: ['XML chỉ được đọc cấu trúc; chưa xác minh chữ ký số.'],
+      signatureVerification,
+      notes: [
+        'Đã kiểm tra toàn vẹn chữ ký XML; độ tin cậy chứng thư và thu hồi chưa được xác minh.',
+      ],
     },
   };
 }
 
 async function ocrImage(bytes) {
   const { createWorker } = await import('tesseract.js');
-  const baseStorage = process.env.STORAGE_DIR ? resolve(root, process.env.STORAGE_DIR) : config.storage;
+  const baseStorage = process.env.STORAGE_DIR
+    ? resolve(root, process.env.STORAGE_DIR)
+    : config.storage;
   const langPath = resolve(baseStorage, 'ocr-models');
   const { access } = await import('node:fs/promises');
   try {
@@ -288,9 +305,7 @@ async function renderPagePng(page, { scale = 2.0, region = 'full' } = {}) {
   const cropH = Math.max(1, Math.ceil(fullH * 0.52));
   const yStart = region === 'bottom' ? Math.max(0, fullH - cropH) : 0;
   const cropCanvas = createCanvas(fullW, cropH);
-  cropCanvas
-    .getContext('2d')
-    .drawImage(fullCanvas, 0, yStart, fullW, cropH, 0, 0, fullW, cropH);
+  cropCanvas.getContext('2d').drawImage(fullCanvas, 0, yStart, fullW, cropH, 0, 0, fullW, cropH);
   return cropCanvas.toBuffer('image/png');
 }
 
@@ -396,8 +411,10 @@ export async function extractDocument(path, mime, options = {}) {
     if (shouldFallbackOcr) {
       try {
         const missingOnlyTotals =
-          !data.total && ['sellerTaxCode', 'symbol', 'number', 'date'].every((k) => Boolean(data[k]));
-        const missingOnlyHeader = Boolean(data.total) && data.items.length > 0 && missingCritical.length > 0;
+          !data.total &&
+          ['sellerTaxCode', 'symbol', 'number', 'date'].every((k) => Boolean(data[k]));
+        const missingOnlyHeader =
+          Boolean(data.total) && data.items.length > 0 && missingCritical.length > 0;
         const targets = [];
 
         if (missingOnlyTotals) {
@@ -426,7 +443,9 @@ export async function extractDocument(path, mime, options = {}) {
           if (ocrFallbackFields.length) {
             ocrFallbackUsed = true;
             rawText = `${rawText}\n[OCR_FALLBACK]\n${ocrJoined}`.trim();
-            notes.push(`Đã bổ sung trường còn thiếu bằng OCR có mục tiêu (${ocrFallbackFields.join(', ')}).`);
+            notes.push(
+              `Đã bổ sung trường còn thiếu bằng OCR có mục tiêu (${ocrFallbackFields.join(', ')}).`,
+            );
           }
         }
       } catch (e) {

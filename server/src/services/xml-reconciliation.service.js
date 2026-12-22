@@ -16,7 +16,10 @@ const normText = (s) =>
     .trim()
     .toLowerCase();
 
-const normTaxCode = (s) => String(s || '').replace(/\s+/g, '').toUpperCase();
+const normTaxCode = (s) =>
+  String(s || '')
+    .replace(/\s+/g, '')
+    .toUpperCase();
 
 const normSymbol = (s) =>
   String(s || '')
@@ -24,7 +27,10 @@ const normSymbol = (s) =>
     .toUpperCase()
     .replace(/^[1-9](?=[CK])/, '');
 
-const normNumber = (s) => String(s || '').trim().replace(/^0+(?=\d)/, '');
+const normNumber = (s) =>
+  String(s || '')
+    .trim()
+    .replace(/^0+(?=\d)/, '');
 
 const normTaxRate = (s) => {
   const v = String(s || '')
@@ -37,17 +43,25 @@ const normTaxRate = (s) => {
 };
 
 function compareValues(type, pdfVal, xmlVal) {
-  if (type === 'number') {
+  if (type === 'number' || type === 'total') {
     const a = String(pdfVal ?? '').trim();
     const b = String(xmlVal ?? '').trim();
     if (!a || !b) return false;
     try {
-      return new Decimal(a).minus(b).abs().lte(2);
+      return type === 'total' ? new Decimal(a).eq(b) : new Decimal(a).minus(b).abs().lte(2);
     } catch {
       return false;
     }
   }
-  if (type === 'date') return String(pdfVal || '').trim().slice(0, 10) === String(xmlVal || '').trim().slice(0, 10);
+  if (type === 'date')
+    return (
+      String(pdfVal || '')
+        .trim()
+        .slice(0, 10) ===
+      String(xmlVal || '')
+        .trim()
+        .slice(0, 10)
+    );
   if (type === 'taxCode') return normTaxCode(pdfVal) === normTaxCode(xmlVal);
   if (type === 'symbol') return normSymbol(pdfVal) === normSymbol(xmlVal);
   if (type === 'invoiceNumber') return normNumber(pdfVal) === normNumber(xmlVal);
@@ -66,11 +80,14 @@ export function extractPdfSupplementaryFields(rawText = '', pdfData = {}) {
     plain.match(
       /Mau\s*so(?:\s*[-–/]\s*Ky\s*hieu)?(?:\s*hoa\s*don)?(?:\s*\([^)]*\))?\s*[:：]\s*([1-6])/i,
     )?.[1] ||
-    plain.match(
-      /Mau\s*so(?:\s*hoa\s*don)?(?:\s*\([^)]*\))?\s*[:：]\s*([0-9A-Za-z/-]{1,20})/i,
-    )?.[1];
+    plain.match(/Mau\s*so(?:\s*hoa\s*don)?(?:\s*\([^)]*\))?\s*[:：]\s*([0-9A-Za-z/-]{1,20})/i)?.[1];
   const symbolForm =
-    !explicitForm && /^[1-9](?=[CK][A-Z0-9]{5}$)/.test(String(pdfData.symbol || '').trim().toUpperCase())
+    !explicitForm &&
+    /^[1-9](?=[CK][A-Z0-9]{5}$)/.test(
+      String(pdfData.symbol || '')
+        .trim()
+        .toUpperCase(),
+    )
       ? String(pdfData.symbol).trim()[0]
       : '';
   const formNumber = explicitForm || symbolForm || '';
@@ -85,8 +102,7 @@ export function extractPdfSupplementaryFields(rawText = '', pdfData = {}) {
   )?.[1];
   const parsedDiscount = discountMatch ? parseLocalNumber(discountMatch) : '';
   const discountAmount =
-    pdfData.discountAmount ||
-    (parsedDiscount && Number(parsedDiscount) > 0 ? parsedDiscount : '');
+    pdfData.discountAmount || (parsedDiscount && Number(parsedDiscount) > 0 ? parsedDiscount : '');
 
   const feeMatch = plain.match(
     /(?:Tien\s*phi|Phi\s*khac|Phu\s*thu)(?:\s*\([^)]*\))?\s*[:：]\s*([\d.,]+)/i,
@@ -122,14 +138,38 @@ const FIELD_DEFS = [
     critical: false,
     supplementary: true,
   },
-  { key: 'sellerTaxCode', label: 'MST người bán', group: 'seller', type: 'taxCode', critical: true },
+  {
+    key: 'sellerTaxCode',
+    label: 'MST người bán',
+    group: 'seller',
+    type: 'taxCode',
+    critical: true,
+  },
   { key: 'sellerName', label: 'Tên người bán', group: 'seller', type: 'text', critical: false },
-  { key: 'sellerAddress', label: 'Địa chỉ người bán', group: 'seller', type: 'text', critical: false },
+  {
+    key: 'sellerAddress',
+    label: 'Địa chỉ người bán',
+    group: 'seller',
+    type: 'text',
+    critical: false,
+  },
   { key: 'buyerTaxCode', label: 'MST người mua', group: 'buyer', type: 'taxCode', critical: false },
   { key: 'buyerName', label: 'Tên người mua', group: 'buyer', type: 'text', critical: false },
-  { key: 'buyerAddress', label: 'Địa chỉ người mua', group: 'buyer', type: 'text', critical: false },
+  {
+    key: 'buyerAddress',
+    label: 'Địa chỉ người mua',
+    group: 'buyer',
+    type: 'text',
+    critical: false,
+  },
   { key: 'currency', label: 'Loại tiền', group: 'payment', type: 'currency', critical: true },
-  { key: 'paymentMethod', label: 'Hình thức thanh toán', group: 'payment', type: 'text', critical: false },
+  {
+    key: 'paymentMethod',
+    label: 'Hình thức thanh toán',
+    group: 'payment',
+    type: 'text',
+    critical: false,
+  },
   { key: 'subtotal', label: 'Cộng tiền hàng', group: 'payment', type: 'number', critical: true },
   { key: 'taxRate', label: 'Thuế suất', group: 'tax', type: 'taxRate', critical: false },
   { key: 'taxAmount', label: 'Tiền thuế GTGT', group: 'tax', type: 'number', critical: true },
@@ -149,7 +189,7 @@ const FIELD_DEFS = [
     critical: false,
     supplementary: true,
   },
-  { key: 'total', label: 'Tổng thanh toán', group: 'payment', type: 'number', critical: true },
+  { key: 'total', label: 'Tổng thanh toán', group: 'payment', type: 'total', critical: true },
 ];
 
 function classifyField(def, pdfVal, xmlVal, hasRawText) {
@@ -221,10 +261,22 @@ function reconcileLineItems(pdfItems = [], xmlItems = []) {
         if (!pv || !xv) {
           if (isZeroNonTaxableAmount(col.key, pv, xv, p.taxRate || x.taxRate)) continue;
           hasMissing = true;
-          diffs.push({ key: col.key, label: col.label, status: 'missing', pdfValue: pv, xmlValue: xv });
+          diffs.push({
+            key: col.key,
+            label: col.label,
+            status: 'missing',
+            pdfValue: pv,
+            xmlValue: xv,
+          });
         } else if (!compareValues(col.type, pv, xv)) {
           hasMismatch = true;
-          diffs.push({ key: col.key, label: col.label, status: 'mismatched', pdfValue: pv, xmlValue: xv });
+          diffs.push({
+            key: col.key,
+            label: col.label,
+            status: 'mismatched',
+            pdfValue: pv,
+            xmlValue: xv,
+          });
         }
       }
     }
@@ -248,7 +300,11 @@ export function computeXmlReconciliationState(fields, items, summary) {
   const hasCriticalMissing = fields.some(
     (f) => f.critical && ['missing', 'unreadable'].includes(f.status),
   );
-  if (hasCriticalMissing || summary.itemCountPdf !== summary.itemCountXml || summary.matched === 0) {
+  if (
+    hasCriticalMissing ||
+    summary.itemCountPdf !== summary.itemCountXml ||
+    summary.matched === 0
+  ) {
     return 'INSUFFICIENT_DATA';
   }
   return 'MATCHED';
@@ -479,8 +535,7 @@ export function reconcileXmlWithPortal({
     };
   }
 
-  const normalizeAmount = (raw) =>
-    raw ? parseLocalNumber(String(raw)) || String(raw).trim() : '';
+  const normalizeAmount = (raw) => (raw ? parseLocalNumber(String(raw)) || String(raw).trim() : '');
 
   const portalMap = {
     total: normalizeAmount(portalReturned.totalAmountText ?? portalReturned.totalAmount ?? ''),
@@ -504,7 +559,7 @@ export function reconcileXmlWithPortal({
   };
 
   const PORTAL_FIELD_DEFS = [
-    { key: 'total', label: 'Tổng tiền thanh toán', type: 'number', critical: true },
+    { key: 'total', label: 'Tổng tiền thanh toán', type: 'total', critical: true },
     { key: 'symbol', label: 'Ký hiệu hóa đơn', type: 'symbol', critical: true },
     { key: 'number', label: 'Số hóa đơn', type: 'invoiceNumber', critical: true },
     { key: 'date', label: 'Ngày lập hóa đơn', type: 'date', critical: true },
@@ -566,7 +621,8 @@ export function reconcileXmlWithPortal({
   const status =
     summary.mismatched > 0
       ? 'MISMATCHED'
-      : summary.matched > 0
+      : summary.matched > 0 &&
+          !fields.some((f) => f.critical && (f.status !== 'matched' || !f.independentlyVerified))
         ? 'VERIFIED'
         : 'INSUFFICIENT_DATA';
   return { status, summary, fields };
@@ -577,7 +633,7 @@ function buildBillSnapshot(pdfData, xmlData, bill) {
   const diffNum = (a, b) => {
     if (!a || !b) return null;
     try {
-      return new Decimal(a).minus(b).abs().lte(2);
+      return new Decimal(a).eq(b);
     } catch {
       return false;
     }
